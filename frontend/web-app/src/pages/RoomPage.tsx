@@ -45,6 +45,7 @@ export default function RoomPage() {
 
   const [room, setRoom] = useState<any>(null);
   const [participants, setParticipants] = useState<any[]>([]);
+  const [joining, setJoining] = useState(true);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [messages, setMessages] = useState<any[]>([]);
   const [text, setText] = useState('');
@@ -214,6 +215,7 @@ export default function RoomPage() {
       .then(([roomRes, partRes]) => {
         setRoom(roomRes.data);
         setParticipants(partRes.data);
+        setJoining(false);
       })
       .catch((err: any) => setError(err.response?.data?.message || 'تعذر تحميل الغرفة'));
 
@@ -245,6 +247,7 @@ export default function RoomPage() {
 
     socket.on('RoomJoined', ({ participant }: any) => {
       setParticipants((prev) => (prev.some((x) => x.userId === participant.userId) ? prev.map((x) => (x.userId === participant.userId ? participant : x)) : [...prev, participant]));
+      setJoining(false);
     });
 
     const canPlaySound = (kind: 'join' | 'leave' | 'mention' | 'pm' | 'gift') => {
@@ -582,6 +585,15 @@ export default function RoomPage() {
   }
 
   return (
+    <>
+      {joining && (
+        <div className="fixed inset-0 z-[999] flex items-center justify-center bg-slate-900/80 backdrop-blur-sm">
+          <div className="text-center text-white">
+            <div className="w-10 h-10 border-4 border-amber-400 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+            <div className="font-bold">جاري دخول الغرفة...</div>
+          </div>
+        </div>
+      )}
     <div
       className="lg-window flex h-[100dvh] min-h-0 flex-col select-none"
       style={{
@@ -1042,5 +1054,6 @@ export default function RoomPage() {
         }}
       />
     </div>
+  </>
   );
 }
