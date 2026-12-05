@@ -1,0 +1,56 @@
+name: Build SEEChat Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'frontend/web-app/**'
+      - '.github/workflows/build-apk.yml'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend/web-app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/web-app/package-lock.json
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install dependencies & build web bundle
+        env:
+          VITE_API_URL: https://see1-88a7980k.back4.app/api/v1
+          VITE_WS_URL: https://see1-88a7980k.back4.app
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - name: Make gradlew executable
+        run: chmod +x android/gradlew
+
+      - name: Build Debug APK
+        working-directory: frontend/web-app/android
+        run: ./gradlew assembleDebug
+
+      - name: Upload SEEChat APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SEEChat-Android-APK
+          path: frontend/web-app/android/app/build/outputs/apk/debug/app-debug.apk

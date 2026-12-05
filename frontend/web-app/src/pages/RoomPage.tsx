@@ -575,7 +575,7 @@ export default function RoomPage() {
 
   return (
     <div
-      className="lg-window flex h-screen min-h-0 flex-col select-none"
+      className="lg-window flex h-[100dvh] min-h-0 flex-col select-none"
       style={{
         ['--room-title' as any]: room?.titleColor || '#bcbfdc',
         ['--room-font' as any]: room?.textColor || '#3e3e7b',

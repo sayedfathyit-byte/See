@@ -102,8 +102,9 @@ export default function RoomsPage() {
     <div dir="rtl" className="min-h-screen flex flex-col bg-[#e5e7e6] dark:bg-[#03111e] text-slate-900 dark:text-slate-100">
       <header className="h-12 bg-[#2596be] text-white px-4 flex items-center justify-between shadow-sm">
         <div className="flex items-center gap-2 font-extrabold text-lg">
+          <img src="/logo.png" alt="SEEChat" className="w-7 h-7 rounded-lg object-cover shadow-sm" />
           <span>SEEChat</span>
-          <span className="text-xs font-normal opacity-80">غرف الدردشة الصوتية والكتابية</span>
+          <span className="hidden sm:inline text-xs font-normal opacity-80">غرف الدردشة الصوتية والكتابية</span>
         </div>
         <div className="flex items-center gap-3 text-xs">
           {user && !user.username.startsWith('guest_') && (
