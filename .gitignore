@@ -6,13 +6,15 @@ dist/
 
 # Environment & secrets
 .env
+render.env
 .env.local
 .env.*.local
 
 # Local databases & uploads
 *.db
 *.db-journal
-uploads/
+/uploads/
+/backend/uploads/
 
 # Archives & logs
 *.rar
@@ -22,3 +24,4 @@ uploads/
 # OS files
 .DS_Store
 Thumbs.db
+.neon
