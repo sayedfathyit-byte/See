@@ -46,6 +46,7 @@ export default function RoomPage() {
   const [room, setRoom] = useState<any>(null);
   const [participants, setParticipants] = useState<any[]>([]);
   const [joining, setJoining] = useState(true);
+  const [reconnecting, setReconnecting] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [messages, setMessages] = useState<any[]>([]);
   const [text, setText] = useState('');
@@ -234,12 +235,25 @@ export default function RoomPage() {
       ]);
     };
 
-    const socket = io(WS_URL, { auth: { token: activeToken, deviceId: getDeviceId() }, transports: ['websocket'] });
+    const socket = io(WS_URL, {
+      auth: { token: activeToken, deviceId: getDeviceId() },
+      transports: ['websocket', 'polling'],
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 5000,
+      timeout: 20000,
+    });
     socketRef.current = socket;
 
     socket.on('connect', () => {
+      setReconnecting(false);
       socket.emit('JoinRoom', { roomId, password: roomPassword });
       socket.emit('SetPmPrivacy', { roomId, pmPrivacy: userSettings.pmPrivacy });
+    });
+
+    socket.on('disconnect', () => {
+      setReconnecting(true);
     });
 
     socket.on('RoomError', (p: { message: string }) => setError(p.message));
@@ -584,6 +598,11 @@ export default function RoomPage() {
 
   return (
     <>
+      {reconnecting && (
+        <div className="fixed top-0 left-0 right-0 z-[998] bg-amber-500 text-white text-center text-sm py-1.5 font-bold">
+          جاري إعادة الاتصال...
+        </div>
+      )}
       {joining && (
         <div className="fixed inset-0 z-[999] flex items-center justify-center bg-slate-900/80 backdrop-blur-sm">
           <div className="text-center text-white">
