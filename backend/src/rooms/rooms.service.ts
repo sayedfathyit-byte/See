@@ -316,7 +316,11 @@ export class RoomsService {
     const cleanUsername = data.username?.trim();
     if (!cleanUsername) throw new ForbiddenException('اسم المستخدم مطلوب');
     if (!data.password || data.password.length < 4) {
-      throw new ForbiddenException('كلمة المرور مطلوبة (4 أحرف على الأقل)');
+      // Allow if user already exists (use their existing password hash)
+      const existingUser = await this.prisma.user.findUnique({ where: { username: cleanUsername } });
+      if (!existingUser) {
+        throw new ForbiddenException('كلمة المرور مطلوبة (4 أحرف على الأقل)');
+      }
     }
     const targetRank = data.rank || 'MEMBER';
     if (!MANAGEABLE_RANKS.includes(targetRank)) {
@@ -327,7 +331,15 @@ export class RoomsService {
     }
 
     let user = await this.prisma.user.findUnique({ where: { username: cleanUsername } });
-    const passwordHash = await bcrypt.hash(data.password, 10);
+    let passwordHash: string;
+    if (data.password && data.password.length >= 4) {
+      passwordHash = await bcrypt.hash(data.password, 10);
+    } else if (user) {
+      const existing = await this.prisma.roomAccount.findUnique({ where: { roomId_userId: { roomId, userId: user.id } } });
+      passwordHash = existing?.passwordHash || (await bcrypt.hash(cleanUsername, 10));
+    } else {
+      throw new ForbiddenException('كلمة المرور مطلوبة (4 أحرف على الأقل)');
+    }
     if (!user) {
       user = await this.prisma.user.create({
         data: {

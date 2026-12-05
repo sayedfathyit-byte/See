@@ -110,8 +110,12 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
 
   const handleAddAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newAccount.username.trim() || newAccount.password.length < 4) {
-      showNotice('اسم المستخدم وكلمة المرور (4+ أحرف) مطلوبان', 'error');
+    if (!newAccount.username.trim()) {
+      showNotice('اسم المستخدم مطلوب', 'error');
+      return;
+    }
+    if (newAccount.password && newAccount.password.length > 0 && newAccount.password.length < 4) {
+      showNotice('كلمة المرور (4+ أحرف)', 'error');
       return;
     }
     setLoading(true);
@@ -243,7 +247,7 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
                 <form onSubmit={handleAddAccount} className="p-3 rounded border space-y-2">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <input type="text" required placeholder="اسم المستخدم" value={newAccount.username} onChange={(e) => setNewAccount({ ...newAccount, username: e.target.value })} className="h-8 px-2 rounded border bg-transparent" />
-                    <input type="password" required minLength={4} placeholder="كلمة المرور (4+)" value={newAccount.password} onChange={(e) => setNewAccount({ ...newAccount, password: e.target.value })} className="h-8 px-2 rounded border bg-transparent" />
+                    <input type="password" placeholder="كلمة المرور (4+) — اختيارية للمستخدمين الموجودين" value={newAccount.password} onChange={(e) => setNewAccount({ ...newAccount, password: e.target.value })} className="h-8 px-2 rounded border bg-transparent" />
                     <select
                       value={newAccount.rank}
                       onChange={(e) => setNewAccount({ ...newAccount, rank: e.target.value, permissions: DEFAULT_RANK_PERMISSIONS[e.target.value] || [] })}
