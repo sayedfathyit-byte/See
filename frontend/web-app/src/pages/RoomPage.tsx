@@ -487,7 +487,6 @@ export default function RoomPage() {
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
-          channelCount: 2,
         });
         await lkRoom.localParticipant.publishTrack(audioTrack);
         if (pttMode) await audioTrack.mute();
