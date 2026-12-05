@@ -240,6 +240,7 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
       roomId: data.roomId,
       userId: info.userId,
       username: info.username,
+      sender: { id: info.userId, username: info.username, displayName: info.displayName },
       text: filteredText,
       style: this.sanitizeStyle(data.style),
       imageId: data.imageId || null,
