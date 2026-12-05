@@ -531,10 +531,6 @@ export class RoomsService {
 
   async getManagementAuditLogs(roomId: string, userId: string) {
     await this.checkRoomManagementAccess(roomId, userId);
-    return this.prisma.roomAuditLog.findMany({
-      where: { roomId, action: { in: ['ROOM_ENTER', 'ROOM_LEAVE'] } },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-    });
+    return this.prisma.roomAuditLog.findMany({ where: { roomId }, orderBy: { createdAt: 'desc' }, take: 50 });
   }
 }
