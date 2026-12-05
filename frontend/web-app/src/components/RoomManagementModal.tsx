@@ -247,7 +247,7 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
                 <form onSubmit={handleAddAccount} className="p-3 rounded border space-y-2">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <input type="text" required placeholder="اسم المستخدم" value={newAccount.username} onChange={(e) => setNewAccount({ ...newAccount, username: e.target.value })} className="h-8 px-2 rounded border bg-transparent" />
-                    <input type="password" placeholder="كلمة المرور (4+) — اختيارية للمستخدمين الموجودين" value={newAccount.password} onChange={(e) => setNewAccount({ ...newAccount, password: e.target.value })} className="h-8 px-2 rounded border bg-transparent" />
+                    <input type="password" placeholder="كلمة المرور (4+) — اختيارية للمستخدمين الموجودين" disabled={accounts.some((a: any) => a.username?.toLowerCase() === newAccount.username.trim().toLowerCase())} value={newAccount.password} onChange={(e) => setNewAccount({ ...newAccount, password: e.target.value })} className="h-8 px-2 rounded border bg-transparent disabled:opacity-50 disabled:cursor-not-allowed" />
                     <select
                       value={newAccount.rank}
                       onChange={(e) => setNewAccount({ ...newAccount, rank: e.target.value, permissions: DEFAULT_RANK_PERMISSIONS[e.target.value] || [] })}
