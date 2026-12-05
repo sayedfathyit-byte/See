@@ -177,13 +177,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     if (ban) throw new Error(`أنت محظور من هذه الغرفة${ban.reason ? ': ' + ban.reason : ''}`);
 
     const kickKey = `${roomId}:${userId}`;
-    const kickUntil = this.kickedCooldowns.get(kickKey);
-    if (kickUntil && kickUntil > Date.now()) {
-      const mins = Math.max(1, Math.ceil((kickUntil - Date.now()) / 60000));
-      throw new Error(`لقد تم طردك من هذه الغرفة، يمكنك المحاولة بعد ${mins} دقيقة`);
-    } else if (kickUntil) {
-      this.kickedCooldowns.delete(kickKey);
-    }
+    this.kickedCooldowns.delete(kickKey);
 
     const joiningUser = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -442,7 +436,6 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
   async kickUser(roomId: string, actorId: string, targetUserId: string, actorIp?: string, actorName?: string) {
     await this.prisma.roomParticipant.deleteMany({ where: { roomId, userId: targetUserId } });
-    this.kickedCooldowns.set(`${roomId}:${targetUserId}`, Date.now() + 5 * 60 * 1000);
     const target = await this.prisma.user.findUnique({ where: { id: targetUserId }, select: { username: true } });
     await this.prisma.roomAuditLog.create({
       data: {
