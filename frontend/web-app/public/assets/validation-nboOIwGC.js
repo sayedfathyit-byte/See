@@ -1,0 +1,1 @@
+function e(e){let t=e.trim();return t.length<2||t.length>30?{key:`accounts.usernameInvalid`,vars:{min:2,max:30}}:t.toLowerCase()===`master`?{key:`accounts.usernameMaster`}:null}function t(e,t=!1){return t&&e===``?null:e.length<4||new TextEncoder().encode(e).length>72?{key:`accounts.passwordTooShort`,vars:{min:4}}:null}export{e as n,t};

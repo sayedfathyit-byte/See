@@ -1,0 +1,1 @@
+import{t as e}from"./jsx-runtime-DePvh3-m.js";import{t}from"./index-CmVa9Vdu.js";var n=e();function r({name:e}){return(0,n.jsx)(t,{title:e,description:`This screen has not been built yet. The route, layout and guards are wired up and ready for it.`,className:`h-full`})}export{r as t};

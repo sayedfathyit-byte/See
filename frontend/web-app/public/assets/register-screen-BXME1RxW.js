@@ -1,0 +1,1 @@
+import{t as e}from"./jsx-runtime-DePvh3-m.js";import{t}from"./route-placeholder-0XIuMg5t.js";var n=e();function r(){return(0,n.jsx)(t,{name:`Create account`})}export{r as default};

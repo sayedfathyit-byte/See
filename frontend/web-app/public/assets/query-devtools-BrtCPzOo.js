@@ -1,0 +1,1 @@
+import{t as e}from"./jsx-runtime-EIAPxkjE.js";var t=function(){return null},n=e();function r(){return(0,n.jsx)(t,{initialIsOpen:!1,buttonPosition:`bottom-left`})}export{r as QueryDevtools};

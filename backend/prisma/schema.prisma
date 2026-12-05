@@ -1,0 +1,436 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Zone {
+  id           String  @id @default(cuid())
+  nameAr       String  @map("name_ar")
+  nameEn       String  @map("name_en")
+  icon         String?
+  flagCode     String? @map("flag_code")
+  isActive     Boolean @default(true) @map("is_active")
+  displayOrder Int     @default(0) @map("display_order")
+  rooms        Room[]
+
+  @@map("zones")
+}
+
+model RoomPlan {
+  id             String @id
+  nameAr         String @map("name_ar")
+  nameEn         String @map("name_en")
+  capacity       Int
+  rooms          Room[]
+
+  @@map("room_plans")
+}
+
+model User {
+  id                    String   @id @default(uuid())
+  username              String   @unique
+  passwordHash          String   @map("password_hash")
+  displayName           String   @map("display_name")
+  email                 String?  @unique
+  avatarUrl             String?  @map("avatar_url")
+  avatarIndex           Int      @default(0) @map("avatar_index")
+  nameBadge             String   @default("NONE") @map("name_badge") // NONE, ROYAL, GOLD, SILVER
+  photoUrl              String?  @map("photo_url")
+  bannerUrl             String?  @map("banner_url")
+  acceptPrivateMessages Boolean  @default(true) @map("accept_private_messages")
+  bio                   String?
+  gender                String?
+  age                   Int?
+  mood                  String?
+  countryCode           String?  @map("country_code")
+  globalRole            String   @default("USER") @map("global_role") // USER, RESELLER, SUPER_ADMIN
+  isBanned              Boolean  @default(false) @map("is_banned")
+  coinsBalance             Int      @default(0) @map("coins_balance")
+  giftsScore               Int      @default(0) @map("gifts_score")
+  showOnlineRoomToFriends  Boolean  @default(true) @map("show_online_room_to_friends")
+  createdAt                DateTime @default(now()) @map("created_at")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+
+  ownedRooms              Room[]            @relation("RoomOwner")
+  roomAccounts            RoomAccount[]
+  roomParticipants        RoomParticipant[]
+  sentMessages            RoomMessage[]     @relation("MessageSender")
+  sentPrivateMessages     PrivateMessage[]  @relation("PrivateSender")
+  receivedPrivateMessages PrivateMessage[]  @relation("PrivateReceiver")
+  roomBans                RoomBan[]         @relation("BannedUser")
+  issuedBans              RoomBan[]         @relation("BanIssuer")
+  fileVisitors            FileVisitor[]     @relation("FileVisitor")
+  viewedFiles             FileVisitor[]     @relation("FileOwner")
+  filePosts               FilePost[]        @relation("FileOwnerPosts")
+  authoredPosts           FilePost[]        @relation("FilePostAuthor")
+  filePostLikes           FilePostLike[]
+  filePostComments        FilePostComment[]
+  filePhotos              FilePhoto[]
+  sentGifts               GiftLog[]          @relation("GiftSender")
+  receivedGifts           GiftLog[]          @relation("GiftReceiver")
+  coinTransactions        CoinTransaction[]
+  sentFriendRequests      Friendship[]       @relation("FriendRequester")
+  receivedFriendRequests  Friendship[]       @relation("FriendAddressee")
+  sentReports             RoomReport[]       @relation("ReportSender")
+  receivedReports         RoomReport[]       @relation("ReportTarget")
+  resolvedReports         RoomReport[]       @relation("ReportResolver")
+
+  @@map("users")
+}
+
+model Room {
+  id                     String    @id @default(uuid())
+  title                  String
+  topic                  String?
+  zoneId                 String?   @map("zone_id")
+  planId                 String    @default("GOLD") @map("plan_id")
+  ownerUserId            String?   @map("owner_user_id")
+  capacity               Int       @default(70)
+  isActive               Boolean   @default(true) @map("is_active")
+  isFeatured             Boolean   @default(false) @map("is_featured")
+  isLocked               Boolean   @default(false) @map("is_locked")
+  lockReason             String?   @map("lock_reason")
+  roomPassword           String?   @map("room_password")
+  welcomeMessage         String?   @map("welcome_message")
+  bannedWords            String?   @map("banned_words")
+  disableLinks           Boolean   @default(false) @map("disable_links")
+  disableAvatars         Boolean   @default(false) @map("disable_avatars")
+  allowPictures          Boolean   @default(true) @map("allow_pictures")
+  smileysEnabled         Boolean   @default(true) @map("smileys_enabled")
+  whoCanSpeak            String    @default("EVERYONE") @map("who_can_speak")
+  whoCanSendPm           String    @default("EVERYONE") @map("who_can_send_pm")
+  titleColor             String?   @map("title_color")
+  backColor              String?   @map("back_color")
+  frameColor             String?   @map("frame_color")
+  borderColor            String?   @map("border_color")
+  textColor              String?   @map("text_color")
+  isBackgroundFlat       Boolean   @default(false) @map("is_background_flat")
+  roomStyle              Int       @default(1) @map("room_style")
+  maxConcurrentMics      Int       @default(4) @map("max_concurrent_mics")
+  micTimeLimitSeconds    Int       @default(180) @map("mic_time_limit_seconds")
+  micQueueAutoAdvance    Boolean   @default(true) @map("mic_queue_auto_advance")
+  allowPushToTalk        Boolean   @default(true) @map("allow_push_to_talk")
+  ambientAudioUrl        String?   @map("ambient_audio_url")
+  ambientAudioTitle      String?   @map("ambient_audio_title")
+  isAmbientPlaying       Boolean   @default(false) @map("is_ambient_playing")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  zone         Zone?             @relation(fields: [zoneId], references: [id])
+  plan         RoomPlan          @relation(fields: [planId], references: [id])
+  owner        User?             @relation("RoomOwner", fields: [ownerUserId], references: [id])
+  accounts     RoomAccount[]
+  participants RoomParticipant[]
+  messages     RoomMessage[]
+  bans         RoomBan[]
+  auditLogs    RoomAuditLog[]
+  votes        RoomVote[]
+  giftLogs     GiftLog[]
+  reports      RoomReport[]
+
+  @@map("rooms")
+}
+
+model RoomAccount {
+  id              String   @id @default(uuid())
+  roomId          String   @map("room_id")
+  userId          String   @map("user_id")
+  rank            String   // OWNER, MASTER_ROOT, ROOT, SUPER_ADMIN, ADMIN, MEMBER
+  username        String
+  passwordHash    String?  @map("password_hash")
+  isMachineLocked Boolean  @default(false) @map("is_machine_locked")
+  lockedIp        String?  @map("locked_ip")
+  lockedDeviceId  String?  @map("locked_device_id")
+  permissions     String?
+  hasRootPanel    Boolean  @default(false) @map("has_root_panel")
+  isMasterRoot    Boolean  @default(false) @map("is_master_root")
+  isMasterGirl    Boolean  @default(false) @map("is_master_girl")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@map("room_accounts")
+}
+
+model RoomParticipant {
+  id           String   @id @default(uuid())
+  roomId       String   @map("room_id")
+  userId       String   @map("user_id")
+  rank         String   @default("GUEST")
+  permissions  String?
+  nameColor    String?  @map("name_color")
+  hasMic       Boolean   @default(false) @map("has_mic")
+  handRaised   Boolean   @default(false) @map("hand_raised")
+  handRaisedAt DateTime? @map("hand_raised_at")
+  micGrantedAt DateTime? @map("mic_granted_at")
+  micExpiresAt DateTime? @map("mic_expires_at")
+  isMuted      Boolean   @default(false) @map("is_muted")
+  joinedAt     DateTime  @default(now()) @map("joined_at")
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@map("room_participants")
+}
+
+model RoomMessage {
+  id        String   @id @default(uuid())
+  roomId    String   @map("room_id")
+  senderId  String   @map("sender_id")
+  text      String
+  style     String?
+  imageId   String?  @map("image_id")
+  isDeleted Boolean  @default(false) @map("is_deleted")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  room   Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender User @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@map("room_messages")
+}
+
+model PrivateMessage {
+  id         String   @id @default(uuid())
+  senderId   String   @map("sender_id")
+  receiverId String   @map("receiver_id")
+  text       String
+  style      String?
+  imageId    String?  @map("image_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  sender   User @relation("PrivateSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("PrivateReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@map("private_messages")
+}
+
+model RoomBan {
+  id        String    @id @default(uuid())
+  roomId    String    @map("room_id")
+  userId    String    @map("user_id")
+  issuerId  String    @map("issuer_id")
+  ipAddress String?   @map("ip_address")
+  deviceId  String?   @map("device_id")
+  reason    String?
+  expiresAt DateTime? @map("expires_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  room   Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user   User @relation("BannedUser", fields: [userId], references: [id], onDelete: Cascade)
+  issuer User @relation("BanIssuer", fields: [issuerId], references: [id], onDelete: Cascade)
+
+  @@map("room_bans")
+}
+
+model RoomAuditLog {
+  id        String   @id @default(uuid())
+  roomId    String   @map("room_id")
+  actorId   String   @map("actor_id")
+  targetId  String?  @map("target_id")
+  action    String
+  ipAddress String?  @map("ip_address")
+  details   String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@map("room_audit_logs")
+}
+
+model RoomVote {
+  id        String       @id @default(uuid())
+  roomId    String       @map("room_id")
+  question  String
+  options   String
+  status    String       @default("ACTIVE")
+  createdAt DateTime     @default(now()) @map("created_at")
+  room      Room         @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  ballots   RoomBallot[]
+
+  @@map("room_votes")
+}
+
+model RoomBallot {
+  id     String   @id @default(uuid())
+  voteId String   @map("vote_id")
+  userId String   @map("user_id")
+  choice Int
+  vote   RoomVote @relation(fields: [voteId], references: [id], onDelete: Cascade)
+
+  @@unique([voteId, userId])
+  @@map("room_ballots")
+}
+
+model FileVisitor {
+  id         String   @id @default(uuid())
+  fileUserId String   @map("file_user_id")
+  visitorId  String   @map("visitor_id")
+  roomId     String?  @map("room_id")
+  viewedAt   DateTime @default(now()) @map("viewed_at")
+
+  fileUser User @relation("FileOwner", fields: [fileUserId], references: [id], onDelete: Cascade)
+  visitor  User @relation("FileVisitor", fields: [visitorId], references: [id], onDelete: Cascade)
+
+  @@unique([fileUserId, visitorId])
+  @@map("file_visitors")
+}
+
+model FilePost {
+  id         String   @id @default(uuid())
+  fileUserId String   @map("file_user_id")
+  authorId   String   @map("author_id")
+  text       String
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  fileUser User              @relation("FileOwnerPosts", fields: [fileUserId], references: [id], onDelete: Cascade)
+  author   User              @relation("FilePostAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  likes    FilePostLike[]
+  comments FilePostComment[]
+
+  @@map("file_posts")
+}
+
+model FilePostLike {
+  id        String   @id @default(uuid())
+  postId    String   @map("post_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  post FilePost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+  @@map("file_post_likes")
+}
+
+model FilePostComment {
+  id        String   @id @default(uuid())
+  postId    String   @map("post_id")
+  authorId  String   @map("author_id")
+  text      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  post   FilePost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@map("file_post_comments")
+}
+
+model FilePhoto {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  url       String
+  caption   String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("file_photos")
+}
+
+// =====================================================================
+// GIFT SYSTEM - نظام الهدايا والعملات
+// =====================================================================
+model Gift {
+  id          String   @id @default(uuid())
+  nameAr      String   @map("name_ar")
+  category    String   @default("classic") // classic, premium, vip
+  price       Int
+  lottieUrl   String?  @map("lottie_url")
+  iconUrl     String?  @map("icon_url")
+  durationMs  Int      @default(2000) @map("duration_ms")
+  isConvertible Boolean @default(true) @map("is_convertible")
+  convertRate   Float   @default(0.7) @map("convert_rate")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  logs        GiftLog[]
+
+  @@map("gifts")
+}
+
+model CoinTransaction {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  amount    Int
+  type      String   // TOPUP, GIFT_SEND, GIFT_RECEIVE, ADMIN_ADJUST
+  note      String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("coin_transactions")
+}
+
+model GiftLog {
+  id          String   @id @default(uuid())
+  roomId      String   @map("room_id")
+  senderId    String   @map("sender_id")
+  receiverId  String   @map("receiver_id")
+  giftId      String   @map("gift_id")
+  quantity    Int      @default(1)
+  totalCost   Int      @map("total_cost")
+  note        String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  room        Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender      User     @relation("GiftSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver    User     @relation("GiftReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+  gift        Gift     @relation(fields: [giftId], references: [id], onDelete: Cascade)
+
+  @@map("gift_logs")
+}
+
+// =====================================================================
+// FRIENDS SYSTEM - نظام الأصدقاء لأصحاب الملفات
+// =====================================================================
+model Friendship {
+  id          String   @id @default(uuid())
+  requesterId String   @map("requester_id")
+  addresseeId String   @map("addressee_id")
+  status      String   @default("PENDING") // PENDING, ACCEPTED, BLOCKED
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  requester User @relation("FriendRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  addressee User @relation("FriendAddressee", fields: [addresseeId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, addresseeId])
+  @@map("friendships")
+}
+
+// =====================================================================
+// SMART REPORT SYSTEM - نظام الإبلاغ الذكي
+// =====================================================================
+model RoomReport {
+  id             String    @id @default(uuid())
+  roomId         String    @map("room_id")
+  reporterId     String    @map("reporter_id")
+  reportedUserId String    @map("reported_user_id")
+  reportedName   String    @map("reported_name")
+  sourceType     String    @default("PUBLIC") @map("source_type") // PUBLIC, PRIVATE, PROFILE
+  messageText    String    @map("message_text")
+  contextJson    String?   @map("context_json")
+  reason         String
+  details        String?
+  status         String    @default("PENDING") // PENDING, RESOLVED, DISMISSED
+  resolvedById   String?   @map("resolved_by_id")
+  resolvedNote   String?   @map("resolved_note")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  resolvedAt     DateTime? @map("resolved_at")
+
+  room         Room  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  reporter     User  @relation("ReportSender", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUser User  @relation("ReportTarget", fields: [reportedUserId], references: [id], onDelete: Cascade)
+  resolvedBy   User? @relation("ReportResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@map("room_reports")
+}

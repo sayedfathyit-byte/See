@@ -1,0 +1,97 @@
+import { Hand, Volume2, VolumeX } from 'lucide-react';
+
+interface RoomMicControlsProps {
+  room: any;
+  micEnabled: boolean;
+  voiceConnected: boolean;
+  pttMode: boolean;
+  pttHolding: boolean;
+  handRaised: boolean;
+  speakerMuted: boolean;
+  micSpeakers: Array<{ userId: string; displayName: string; micExpiresAt: string | null }>;
+  micQueue: Array<{ position: number; userId: string; displayName: string }>;
+  nowTick: number;
+  hasMicControl: boolean;
+  onToggleTalk: () => void;
+  onPttHoldChange: (holding: boolean) => void;
+  onTogglePttMode: () => void;
+  onToggleHand: () => void;
+  onToggleSpeakerMute: () => void;
+  onEmitSocket: (event: string, payload: any) => void;
+}
+
+export function RoomMicControls(props: RoomMicControlsProps) {
+  const {
+    room,
+    micEnabled,
+    voiceConnected,
+    pttMode,
+    pttHolding,
+    handRaised,
+    speakerMuted,
+    micSpeakers,
+    micQueue,
+    nowTick,
+    hasMicControl,
+  } = props;
+
+  return (
+    <div className="border-t border-[#c2c3c5] dark:border-slate-700 bg-[#ececf5] dark:bg-slate-900 p-2 space-y-1.5">
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={props.onToggleTalk}
+          onPointerDown={() => { if (pttMode && voiceConnected && micEnabled) props.onPttHoldChange(true); }}
+          onPointerUp={() => { if (pttMode && voiceConnected && micEnabled) props.onPttHoldChange(false); }}
+          className={`flex-1 h-9 rounded border font-bold text-xs flex items-center justify-center gap-1.5 ${
+            micEnabled ? (pttMode ? (pttHolding ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-black') : 'bg-emerald-600 text-white') : 'bg-white dark:bg-slate-800 border-slate-400'
+          }`}
+        >
+          <img src="/assets/talk-mic-BTJUOARZ.png" alt="" className="w-4 h-4" />
+          <span>{!micEnabled ? 'تحدث' : pttMode ? (pttHolding ? 'جاري التحدث...' : 'اضغط للتحدث (Space)') : 'إيقاف المايك'}</span>
+        </button>
+        {room?.allowPushToTalk !== false && (
+          <button
+            type="button"
+            onClick={props.onTogglePttMode}
+            title="تبديل وضع اضغط للتحدث (PTT)"
+            className={`h-9 px-2 rounded border text-[10px] font-bold ${pttMode ? 'bg-sky-600 text-white border-sky-700' : 'bg-white dark:bg-slate-800 border-slate-400'}`}
+          >
+            PTT
+          </button>
+        )}
+        <button type="button" onClick={props.onToggleHand} className={`h-9 px-2.5 rounded border ${handRaised ? 'bg-amber-400 text-black' : 'bg-white dark:bg-slate-800 border-slate-400'}`}>
+          <Hand className="w-4 h-4" />
+        </button>
+        <button type="button" onClick={props.onToggleSpeakerMute} className="h-9 px-2.5 rounded border bg-white dark:bg-slate-800 border-slate-400">
+          {speakerMuted ? <VolumeX className="w-4 h-4 text-rose-500" /> : <Volume2 className="w-4 h-4" />}
+        </button>
+      </div>
+      {(micSpeakers.length > 0 || micQueue.length > 0) && (
+        <div className="text-[10px] space-y-1 pt-1 border-t border-slate-300 dark:border-slate-700">
+          {micSpeakers.map((sp) => {
+            const rem = sp.micExpiresAt ? Math.max(0, Math.floor((new Date(sp.micExpiresAt).getTime() - nowTick) / 1000)) : null;
+            return (
+              <div key={sp.userId} className="flex items-center justify-between gap-1 bg-emerald-500/10 px-1.5 py-0.5 rounded">
+                <span className="truncate font-bold text-emerald-700 dark:text-emerald-300">
+                  🎙️ {sp.displayName} {rem !== null ? `(${Math.floor(rem / 60)}:${String(rem % 60).padStart(2, '0')})` : '(مفتوح)'}
+                </span>
+                {hasMicControl && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button type="button" onClick={() => props.onEmitSocket('ExtendMicTime', { targetUserId: sp.userId, extraSeconds: 60 })} className="px-1 rounded bg-sky-600 text-white">+60ث</button>
+                    <button type="button" onClick={() => props.onEmitSocket('ToggleUnlimitedMic', { targetUserId: sp.userId })} className="px-1 rounded bg-amber-600 text-white">∞</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {micQueue.length > 0 && (
+            <div className="text-slate-600 dark:text-slate-300 truncate">
+              ✋ الطابور ({micQueue.length}): {micQueue.map((q) => `${q.position}. ${q.displayName}`).join(' ، ')}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
