@@ -436,7 +436,15 @@ export default function RoomPage() {
       if (byName) pushSystemEvent('settingsUpdated', byName);
     });
 
+    const handleBeforeUnload = () => {
+      try { socket.emit('LeaveRoom', { roomId }) } catch {}
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    window.addEventListener('pagehide', handleBeforeUnload)
+
     return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      window.removeEventListener('pagehide', handleBeforeUnload)
       socket.emit('LeaveRoom', { roomId });
       socket.disconnect();
       if (lkRoomRef.current) lkRoomRef.current.disconnect();
