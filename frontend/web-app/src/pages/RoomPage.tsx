@@ -164,6 +164,7 @@ export default function RoomPage() {
   const micEnabledRef = useRef(micEnabled);
   const typingTimerRef = useRef<number | null>(null);
   const typingActiveRef = useRef(false);
+  // Room actions wait for the server to confirm membership after JoinRoom.
   const roomJoinedRef = useRef(false);
 
   const updateTyping = (isTyping: boolean) => {
