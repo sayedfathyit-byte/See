@@ -164,21 +164,26 @@ export default function RoomPage() {
   const micEnabledRef = useRef(micEnabled);
   const typingTimerRef = useRef<number | null>(null);
   const typingActiveRef = useRef(false);
+  const roomJoinedRef = useRef(false);
 
   const updateTyping = (isTyping: boolean) => {
     const socket = socketRef.current;
     if (typingTimerRef.current !== null) window.clearTimeout(typingTimerRef.current);
     typingTimerRef.current = null;
     if (isTyping) {
+      if (!roomJoinedRef.current) {
+        typingActiveRef.current = false;
+        return;
+      }
       if (!typingActiveRef.current) socket?.emit('SetTyping', { roomId, isTyping: true });
       typingActiveRef.current = true;
       typingTimerRef.current = window.setTimeout(() => {
-        socketRef.current?.emit('SetTyping', { roomId, isTyping: false });
+        if (roomJoinedRef.current) socketRef.current?.emit('SetTyping', { roomId, isTyping: false });
         typingActiveRef.current = false;
         typingTimerRef.current = null;
       }, 1800);
     } else {
-      if (typingActiveRef.current) socket?.emit('SetTyping', { roomId, isTyping: false });
+      if (typingActiveRef.current && roomJoinedRef.current) socket?.emit('SetTyping', { roomId, isTyping: false });
       typingActiveRef.current = false;
     }
   };
@@ -316,22 +321,28 @@ export default function RoomPage() {
     socketRef.current = socket;
 
     socket.on('connect', () => {
+      roomJoinedRef.current = false;
       setReconnecting(false);
       socket.emit('JoinRoom', { roomId, password: roomPassword });
     });
 
     const heartbeatTimer = window.setInterval(() => {
-      if (socket.connected) socket.emit('RoomHeartbeat', { roomId });
+      if (socket.connected && roomJoinedRef.current) socket.emit('RoomHeartbeat', { roomId });
     }, 30000);
 
     socket.on('disconnect', () => {
+      roomJoinedRef.current = false;
+      typingActiveRef.current = false;
       setReconnecting(true);
     });
 
     socket.on('RoomError', (p: { message: string }) => setError(p.message));
     socket.on('Error', (p: { message: string }) => alert(p.message));
 
-    socket.on('RoomJoined', ({ participant }: any) => {
+    socket.on('RoomJoined', ({ roomId: joinedRoomId, participant }: any) => {
+      if (joinedRoomId !== roomId || !participant) return;
+      roomJoinedRef.current = true;
+      setError('');
       socket.emit('SetPmPrivacy', { roomId, pmPrivacy: userSettingsRef.current.pmPrivacy });
       setParticipants((prev) => (prev.some((x) => x.userId === participant.userId) ? prev.map((x) => (x.userId === participant.userId ? participant : x)) : [...prev, participant]));
       setJoining(false);
@@ -554,6 +565,7 @@ export default function RoomPage() {
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const handleBeforeUnload = () => {
+      if (!roomJoinedRef.current) return;
       try { socket.emit('LeaveRoom', { roomId }) } catch {}
     }
     window.addEventListener('beforeunload', handleBeforeUnload)
@@ -562,10 +574,12 @@ export default function RoomPage() {
       window.removeEventListener('beforeunload', handleBeforeUnload)
       window.clearInterval(heartbeatTimer);
       updateTyping(false);
+      const wasRoomJoined = roomJoinedRef.current;
+      roomJoinedRef.current = false;
       window.removeEventListener('online', reconnectIfDisconnected);
       window.removeEventListener('pageshow', reconnectIfDisconnected);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      socket.emit('LeaveRoom', { roomId });
+      if (wasRoomJoined && socket.connected) socket.emit('LeaveRoom', { roomId });
       socket.disconnect();
       if (lkRoomRef.current) lkRoomRef.current.disconnect();
       localAudioTrackRef.current?.stop();

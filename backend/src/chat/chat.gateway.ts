@@ -44,11 +44,11 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   private eventTimes = new Map<string, number[]>();
   private pmPrivacy = new Map<string, string>();
   private readonly roomScopedEvents = new Set([
-    'LeaveRoom', 'SendMessage', 'SendPrivateMessage', 'SetTyping', 'RaiseHand', 'LowerHand',
+    'SendMessage', 'SendPrivateMessage', 'SetTyping', 'RaiseHand', 'LowerHand',
     'GrantMic', 'RevokeMic', 'ExtendMicTime', 'ResetMicTime', 'ToggleUnlimitedMic', 'MicClear',
     'UpdateRoomAmbient', 'Mute', 'RestrictUser', 'WarnUser', 'Kick', 'Ban', 'LockRoom', 'UnlockRoom', 'ClearChat', 'DeleteMessage',
     'GrantRank', 'StartVote', 'CastVote', 'CancelVote', 'Broadcast', 'SendGift', 'TransferCoins',
-    'SetStatus', 'SetPmPrivacy', 'NotifySettingsUpdated', 'RoomHeartbeat',
+    'SetStatus', 'SetPmPrivacy', 'NotifySettingsUpdated',
   ]);
 
   constructor(
