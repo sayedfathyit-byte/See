@@ -9,7 +9,9 @@ export default defineConfig({
       output: {
         manualChunks: {
           react: ['react', 'react-dom', 'react-router-dom'],
-          vendor: ['axios', 'socket.io-client', 'livekit-client'],
+          http: ['axios'],
+          socket: ['socket.io-client'],
+          livekit: ['livekit-client'],
         },
       },
     },

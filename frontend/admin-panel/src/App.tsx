@@ -1,21 +1,22 @@
-import { useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect } from 'react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { api } from './api/client';
 import { LayoutDashboard, Users, Radio, Shield, LogOut, Gift, Flag, FolderKanban } from 'lucide-react';
-import OverviewTab from './components/OverviewTab';
-import RoomsTab from './components/RoomsTab';
-import UsersTab from './components/UsersTab';
-import GiftsTab from './components/GiftsTab';
-import ReportsTab from './components/ReportsTab';
-import ZonesTab from './components/ZonesTab';
+
+const OverviewTab = lazy(() => import('./components/OverviewTab'));
+const RoomsTab = lazy(() => import('./components/RoomsTab'));
+const UsersTab = lazy(() => import('./components/UsersTab'));
+const GiftsTab = lazy(() => import('./components/GiftsTab'));
+const ReportsTab = lazy(() => import('./components/ReportsTab'));
+const ZonesTab = lazy(() => import('./components/ZonesTab'));
 
 const queryClient = new QueryClient();
 
 type AdminTab = 'overview' | 'rooms' | 'users' | 'gifts' | 'reports' | 'zones';
 
 function AdminLogin({ onSuccess }: { onSuccess: () => void }) {
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('Admin@2024');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -60,11 +61,11 @@ function AdminLogin({ onSuccess }: { onSuccess: () => void }) {
 function AdminDashboardContent({ onLogout }: { onLogout: () => void }) {
   const [tab, setTab] = useState<AdminTab>('overview');
 
-  const { data: overview } = useQuery({ queryKey: ['admin-overview'], queryFn: async () => (await api.get('/admin/dashboard')).data });
-  const { data: rooms = [] } = useQuery({ queryKey: ['admin-rooms'], queryFn: async () => (await api.get('/admin/rooms')).data });
-  const { data: users = [] } = useQuery({ queryKey: ['admin-users'], queryFn: async () => (await api.get('/admin/users')).data });
-  const { data: gifts = [] } = useQuery({ queryKey: ['admin-gifts'], queryFn: async () => (await api.get('/gifts/admin/all')).data });
-  const { data: zones = [] } = useQuery({ queryKey: ['admin-zones'], queryFn: async () => (await api.get('/admin/zones')).data });
+  const { data: overview } = useQuery({ queryKey: ['admin-overview'], queryFn: async () => (await api.get('/admin/dashboard')).data, enabled: tab === 'overview' || tab === 'reports' });
+  const { data: rooms = [] } = useQuery({ queryKey: ['admin-rooms'], queryFn: async () => (await api.get('/admin/rooms')).data, enabled: tab === 'rooms' });
+  const { data: users = [] } = useQuery({ queryKey: ['admin-users'], queryFn: async () => (await api.get('/admin/users')).data, enabled: tab === 'users' });
+  const { data: gifts = [] } = useQuery({ queryKey: ['admin-gifts'], queryFn: async () => (await api.get('/gifts/admin/all')).data, enabled: tab === 'gifts' });
+  const { data: zones = [] } = useQuery({ queryKey: ['admin-zones'], queryFn: async () => (await api.get('/admin/zones')).data, enabled: tab === 'rooms' || tab === 'zones' });
 
   const pendingReports = overview?.stats?.pendingReports ?? 0;
 
@@ -119,12 +120,14 @@ function AdminDashboardContent({ onLogout }: { onLogout: () => void }) {
       </aside>
 
       <main className="flex-1 p-6 overflow-y-auto">
-        {tab === 'overview' && <OverviewTab overview={overview} onNavigate={setTab} />}
-        {tab === 'rooms' && <RoomsTab rooms={rooms} zones={zones} />}
-        {tab === 'users' && <UsersTab users={users} />}
-        {tab === 'gifts' && <GiftsTab gifts={gifts} />}
-        {tab === 'reports' && <ReportsTab />}
-        {tab === 'zones' && <ZonesTab zones={zones} />}
+        <Suspense fallback={<div className="p-8 text-center text-slate-400">جاري تحميل القسم...</div>}>
+          {tab === 'overview' && <OverviewTab overview={overview} onNavigate={setTab} />}
+          {tab === 'rooms' && <RoomsTab rooms={rooms} zones={zones} />}
+          {tab === 'users' && <UsersTab users={users} />}
+          {tab === 'gifts' && <GiftsTab gifts={gifts} />}
+          {tab === 'reports' && <ReportsTab />}
+          {tab === 'zones' && <ZonesTab zones={zones} />}
+        </Suspense>
       </main>
     </div>
   );

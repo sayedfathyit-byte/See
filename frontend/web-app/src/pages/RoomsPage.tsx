@@ -1,12 +1,13 @@
-import { useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getFlagUrl } from '../data/flags';
 import { Lock, Search, Users, DoorOpen } from 'lucide-react';
-import { FriendsModal } from '../components/FriendsModal';
-import { ProfileModal } from '../components/ProfileModal';
 import { AVATAR_ASSETS, renderAvatar } from '../components/AvatarPickerModal';
+
+const FriendsModal = lazy(() => import('../components/FriendsModal').then((module) => ({ default: module.FriendsModal })));
+const ProfileModal = lazy(() => import('../components/ProfileModal').then((module) => ({ default: module.ProfileModal })));
 
 const AVATAR_PREFERENCE_KEY = 'seechat:preferredAvatar';
 
@@ -368,18 +369,24 @@ export default function RoomsPage() {
         </div>
       )}
 
-      <FriendsModal
-        open={showFriends}
-        onClose={() => setShowFriends(false)}
-        onOpenProfile={(uid) => {
-          setShowFriends(false);
-          setProfileUserId(uid);
-        }}
-        onRequestsCountChange={setFriendRequestsCount}
-      />
+      {showFriends && (
+        <Suspense fallback={null}>
+          <FriendsModal
+            open
+            onClose={() => setShowFriends(false)}
+            onOpenProfile={(uid) => {
+              setShowFriends(false);
+              setProfileUserId(uid);
+            }}
+            onRequestsCountChange={setFriendRequestsCount}
+          />
+        </Suspense>
+      )}
 
       {profileUserId && (
-        <ProfileModal userId={profileUserId} onClose={() => setProfileUserId(null)} />
+        <Suspense fallback={null}>
+          <ProfileModal userId={profileUserId} onClose={() => setProfileUserId(null)} />
+        </Suspense>
       )}
     </div>
   );

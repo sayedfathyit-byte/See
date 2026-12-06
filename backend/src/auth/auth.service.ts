@@ -31,7 +31,13 @@ export class AuthService {
     const cleanName = (typeof nickname === 'string' ? nickname : 'زائر').trim().slice(0, 32) || 'زائر';
     const cleanLower = cleanName.toLowerCase();
     const profileOwners = await this.prisma.user.findMany({
-      where: { nameBadge: { in: ['ROYAL', 'GOLD', 'SILVER'] } },
+      where: {
+        nameBadge: { in: ['ROYAL', 'GOLD', 'SILVER'] },
+        OR: [
+          { username: { contains: cleanLower } },
+          { displayName: { contains: cleanLower } },
+        ],
+      },
       select: { username: true, displayName: true },
     });
     for (const owner of profileOwners) {

@@ -253,8 +253,11 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         .map((n) => n.trim().toLowerCase()),
     );
     if (wantedNames.size > 0) {
+      const nameSearch = [...wantedNames].map((name) => ({
+        OR: [{ username: { contains: name } }, { displayName: { contains: name } }],
+      }));
       const existingParticipants = await this.prisma.roomParticipant.findMany({
-        where: { roomId, userId: { not: userId } },
+        where: { roomId, userId: { not: userId }, user: { is: { OR: nameSearch.flatMap((filter) => filter.OR) } } },
         include: { user: { select: { username: true, displayName: true } } },
       });
       for (const ep of existingParticipants) {
@@ -265,7 +268,14 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         }
       }
       const roomAccounts = await this.prisma.roomAccount.findMany({
-        where: { roomId, userId: { not: userId } },
+        where: {
+          roomId,
+          userId: { not: userId },
+          OR: [
+            ...[...wantedNames].map((name) => ({ username: { contains: name } })),
+            { user: { is: { OR: [...wantedNames].map((name) => ({ displayName: { contains: name } })) } } },
+          ],
+        },
         include: { user: { select: { username: true, displayName: true } } },
       });
       for (const acc of roomAccounts) {
@@ -276,7 +286,14 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         }
       }
       const profileOwners = await this.prisma.user.findMany({
-        where: { id: { not: userId }, nameBadge: { in: ['ROYAL', 'GOLD', 'SILVER'] } },
+        where: {
+          id: { not: userId },
+          nameBadge: { in: ['ROYAL', 'GOLD', 'SILVER'] },
+          OR: [...wantedNames].flatMap((name) => [
+            { username: { contains: name } },
+            { displayName: { contains: name } },
+          ]),
+        },
         select: { username: true, displayName: true },
       });
       for (const owner of profileOwners) {
