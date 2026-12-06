@@ -13,7 +13,7 @@ async function bootstrap() {
   }
   const allowedOrigins: boolean | string[] =
     process.env.NODE_ENV === 'production'
-      ? envOrigins
+      ? [...new Set([...envOrigins, 'https://localhost', 'capacitor://localhost'])]
       : true;
 
   const app = await NestFactory.create(AppModule, {

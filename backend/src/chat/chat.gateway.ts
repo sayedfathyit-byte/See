@@ -39,7 +39,11 @@ interface PendingRoomDisconnect extends RoomDisconnectContext {
 @WebSocketGateway({
   cors: {
     origin: process.env.CORS_ORIGINS
-      ? process.env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
+      ? [...new Set([
+          ...process.env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean),
+          'https://localhost',
+          'capacitor://localhost',
+        ])]
       : process.env.NODE_ENV === 'production'
         ? false
         : ['http://localhost:5173', 'http://localhost:5174', 'http://127.0.0.1:5173', 'http://127.0.0.1:5174'],
