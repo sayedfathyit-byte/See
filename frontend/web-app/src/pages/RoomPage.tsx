@@ -37,35 +37,10 @@ import { BroadcastModal, CoinTransferModal, RankModal, VoteModal } from '../comp
 import { setSpeakerphoneRoute } from '../native/SeeAudio';
 import { setRoomKeepAlive } from '../native/SeeRoomKeepAlive';
 import { Capacitor } from '@capacitor/core';
+import { loadComposerSettings, saveComposerSettings, type ComposerSettings } from '../data/composerSettings';
+import { showChatNotification } from '../native/AppNotifications';
 
-const COMPOSER_SETTINGS_KEY = 'seechat:composerSettings';
 const AUDIO_OUTPUT_DEVICE_KEY = 'seechat:audioOutputDevice';
-const DEFAULT_COMPOSER_SETTINGS = {
-  textColor: '#000000',
-  fontSize: 14,
-  isBold: false,
-  isItalic: false,
-  isUnderline: false,
-};
-type ComposerSettings = typeof DEFAULT_COMPOSER_SETTINGS;
-
-function loadComposerSettings(): ComposerSettings {
-  try {
-    const saved = JSON.parse(localStorage.getItem(COMPOSER_SETTINGS_KEY) || '{}');
-    const allowedSizes = [12, 14, 16, 18, 20, 22];
-    return {
-      textColor: typeof saved.textColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(saved.textColor)
-        ? saved.textColor
-        : DEFAULT_COMPOSER_SETTINGS.textColor,
-      fontSize: allowedSizes.includes(saved.fontSize) ? saved.fontSize : DEFAULT_COMPOSER_SETTINGS.fontSize,
-      isBold: typeof saved.isBold === 'boolean' ? saved.isBold : DEFAULT_COMPOSER_SETTINGS.isBold,
-      isItalic: typeof saved.isItalic === 'boolean' ? saved.isItalic : DEFAULT_COMPOSER_SETTINGS.isItalic,
-      isUnderline: typeof saved.isUnderline === 'boolean' ? saved.isUnderline : DEFAULT_COMPOSER_SETTINGS.isUnderline,
-    };
-  } catch {
-    return DEFAULT_COMPOSER_SETTINGS;
-  }
-}
 
 export default function RoomPage() {
   const { id: roomId } = useParams<{ id: string }>();
@@ -74,9 +49,13 @@ export default function RoomPage() {
   const { user, token, loading } = useAuth();
   const roomPassword = (location.state as any)?.roomPassword;
 
-  const [room, setRoom] = useState<any>(null);
+  const [room, setRoom] = useState<any>(() => {
+    const initialRoom = (location.state as any)?.room;
+    return initialRoom?.id === roomId ? initialRoom : null;
+  });
   const [participants, setParticipants] = useState<any[]>([]);
   const [joining, setJoining] = useState(true);
+  const [joiningMessage, setJoiningMessage] = useState('جاري الاتصال بالخادم...');
   const [reconnecting, setReconnecting] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [messages, setMessages] = useState<any[]>([]);
@@ -167,6 +146,7 @@ export default function RoomPage() {
   const typingActiveRef = useRef(false);
   // Room actions wait for the server to confirm membership after JoinRoom.
   const roomJoinedRef = useRef(false);
+  const entrySoundPlayedRef = useRef(false);
 
   const emitRoomEvent = (event: string, payload: Record<string, any> = {}) => {
     const socket = socketRef.current;
@@ -233,9 +213,7 @@ export default function RoomPage() {
   }, [userSettings]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(COMPOSER_SETTINGS_KEY, JSON.stringify(composerSettings));
-    } catch {}
+    saveComposerSettings(composerSettings);
   }, [composerSettings]);
 
   useEffect(() => {
@@ -358,6 +336,7 @@ export default function RoomPage() {
     socket.on('connect', () => {
       roomJoinedRef.current = false;
       setJoining(true);
+      setJoiningMessage('تم الاتصال بالخادم، جاري دخول الغرفة...');
       setReconnecting(false);
       socket.emit('JoinRoom', { roomId, password: roomPassword });
     });
@@ -370,6 +349,7 @@ export default function RoomPage() {
       roomJoinedRef.current = false;
       typingActiveRef.current = false;
       setJoining(true);
+      setJoiningMessage('انقطع الاتصال، جاري إعادة الاتصال...');
       setReconnecting(true);
     });
 
@@ -379,6 +359,7 @@ export default function RoomPage() {
         return;
       }
       if (p.code === 'ROOM_JOIN_FAILED') setRoomKeepAlive({ active: false });
+      if (p.code === 'ROOM_JOIN_FAILED') alerts.error();
       setError(p.message || 'تعذر دخول الغرفة');
     });
     socket.on('Error', (p: { message: string }) => alert(p.message));
@@ -387,6 +368,10 @@ export default function RoomPage() {
       if (joinedRoomId !== roomId || !participant) return;
       roomJoinedRef.current = true;
       setRoomKeepAlive({ active: true });
+      if (!entrySoundPlayedRef.current) {
+        entrySoundPlayedRef.current = true;
+        alerts.room();
+      }
       setError('');
       emitRoomEvent('SetPmPrivacy', { pmPrivacy: userSettingsRef.current.pmPrivacy });
       setParticipants((prev) => (prev.some((x) => x.userId === participant.userId) ? prev.map((x) => (x.userId === participant.userId ? participant : x)) : [...prev, participant]));
@@ -428,6 +413,9 @@ export default function RoomPage() {
       const myName = user?.displayName || user?.username;
       if (msg.userId !== user?.id && myName && typeof msg.text === 'string' && msg.text.includes(`@${myName}`)) {
         if (canPlaySound('mention')) alerts.mention();
+        if (!userSettingsRef.current.muteMentionAlerts) {
+          void showChatNotification('تم ذكرك في الغرفة', `${msg.sender?.displayName || msg.sender?.username || 'عضو'}: ${msg.text}`.slice(0, 220), roomId || '');
+        }
       }
     });
     socket.on('MessageDeleted', ({ messageId }: any) => setMessages((prev) => prev.filter((m) => m.id !== messageId)));
@@ -436,6 +424,9 @@ export default function RoomPage() {
       const peerId = msg.senderId === user?.id ? msg.receiverId : msg.senderId;
       const peerName = msg.sender?.displayName || msg.sender?.username || 'محادثة خاصة';
       if (msg.senderId !== user?.id && canPlaySound('pm')) alerts.pm();
+      if (msg.senderId !== user?.id && !userSettingsRef.current.mutePmAlerts) {
+        void showChatNotification(`رسالة من ${peerName}`, String(msg.text || 'أرسل لك رسالة').slice(0, 220), roomId || '');
+      }
       setPmChats((prev) => {
         const existing = prev.find((c) => c.peerId === peerId);
         const addUnread = msg.senderId !== user?.id ? 1 : 0;
@@ -455,7 +446,10 @@ export default function RoomPage() {
       const target = participantsRef.current.find((p) => p.userId === userId);
       const name = target?.user?.displayName || target?.user?.username;
       setParticipants((prev) => prev.map((p) => (p.userId === userId ? { ...p, hasMic: true, handRaised: false, micExpiresAt: micExpiresAt || null } : p)));
-      if (userId === user?.id) setHandRaised(false);
+      if (userId === user?.id) {
+        setHandRaised(false);
+        alerts.talk();
+      }
       if (name) pushSystemEvent('micGiven', name, byName);
     });
 
@@ -940,7 +934,7 @@ export default function RoomPage() {
         <div className="fixed inset-0 z-[999] flex items-center justify-center bg-slate-900/80 backdrop-blur-sm">
           <div className="text-center text-white">
             <div className="w-10 h-10 border-4 border-amber-400 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-            <div className="font-bold">جاري دخول الغرفة...</div>
+            <div className="font-bold">{joiningMessage}</div>
           </div>
         </div>
       )}
@@ -1007,6 +1001,7 @@ export default function RoomPage() {
               </>
             )}
             <button type="button" onClick={() => { setShowUserSettings(true); setMobileMenuOpen(false); }} className="w-full text-right px-3 py-2 hover:bg-slate-100">⚙️ إعداداتي</button>
+            <button type="button" onClick={() => navigate('/contact')} className="w-full text-right px-3 py-2 hover:bg-slate-100">✉️ اتصل بنا</button>
             {hasPerm('MANAGE_ROOM') && (
               <button type="button" onClick={() => { setPendingReportsCount(0); setShowManagementModal(true); setMobileMenuOpen(false); }} className="w-full text-right px-3 py-2 hover:bg-slate-100">🛡️ لوحة إدارة الغرفة {pendingReportsCount > 0 ? `(${pendingReportsCount})` : ''}</button>
             )}

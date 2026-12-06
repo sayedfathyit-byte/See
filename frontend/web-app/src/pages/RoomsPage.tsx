@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getFlagUrl } from '../data/flags';
-import { Lock, Search, Users, DoorOpen } from 'lucide-react';
+import { Lock, Search, Users, DoorOpen, Bold, Italic, Underline, Mail } from 'lucide-react';
 import { AVATAR_ASSETS, renderAvatar } from '../components/AvatarPickerModal';
+import { DEFAULT_COMPOSER_SETTINGS, loadComposerSettings, saveComposerSettings, type ComposerSettings } from '../data/composerSettings';
 
 const FriendsModal = lazy(() => import('../components/FriendsModal').then((module) => ({ default: module.FriendsModal })));
 const ProfileModal = lazy(() => import('../components/ProfileModal').then((module) => ({ default: module.ProfileModal })));
@@ -38,6 +39,7 @@ export default function RoomsPage() {
   const [password, setPassword] = useState('');
   const [avatarIndex, setAvatarIndex] = useState(loadPreferredAvatar);
   const [avatarChangedForEntry, setAvatarChangedForEntry] = useState(false);
+  const [entryComposerSettings, setEntryComposerSettings] = useState<ComposerSettings>(loadComposerSettings);
   const [roomPassword, setRoomPassword] = useState('');
   const [entryError, setEntryError] = useState('');
   const [entryLoading, setEntryLoading] = useState(false);
@@ -85,6 +87,15 @@ export default function RoomsPage() {
     setRoomPassword('');
     setNickname(user?.displayName || '');
     setEntryMode(user && !user.username.startsWith('guest_') ? 'member' : 'guest');
+    setEntryComposerSettings(loadComposerSettings());
+  };
+
+  const updateEntryComposerSettings = (patch: Partial<ComposerSettings>) => {
+    setEntryComposerSettings((previous) => {
+      const next = { ...previous, ...patch };
+      saveComposerSettings(next);
+      return next;
+    });
   };
 
   const chooseAvatar = (index: number) => {
@@ -137,7 +148,7 @@ export default function RoomsPage() {
       } else if (avatarChangedForEntry && token) {
         await applyAvatarToSignedInUser(token, user);
       }
-      navigate(`/rooms/${joiningRoom.id}`, { state: { roomPassword } });
+      navigate(`/rooms/${joiningRoom.id}`, { state: { roomPassword, room: joiningRoom } });
     } catch (err: any) {
       setEntryError(err.response?.data?.message || 'تعذر تسجيل الدخول');
     } finally {
@@ -193,6 +204,9 @@ export default function RoomsPage() {
               <button type="button" onClick={logout} className="px-2 py-1 rounded bg-white/20 hover:bg-white/30">خروج</button>
             </div>
           )}
+          <button type="button" onClick={() => navigate('/contact')} className="rounded bg-white/20 px-2.5 py-1 font-bold hover:bg-white/30 flex items-center gap-1.5">
+            <Mail className="h-3.5 w-3.5" /><span>اتصل بنا</span>
+          </button>
         </div>
       </header>
 
@@ -356,6 +370,21 @@ export default function RoomsPage() {
                 </div>
               </div>
               <p className="text-[10px] text-slate-500">اختيارك محفوظ على هذا الجهاز ويُستخدم تلقائياً للزائر. لو اخترت صورة مختلفة لملف مسجل، تُحفظ في الملف أيضاً.</p>
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
+              <p className="text-xs font-bold text-slate-700 dark:text-slate-200">إعداد شكل الخط قبل الدخول</p>
+              <div className="flex items-center gap-2">
+                <select aria-label="حجم الخط" value={entryComposerSettings.fontSize} onChange={(e) => updateEntryComposerSettings({ fontSize: Number(e.target.value) })} className="h-8 flex-1 rounded border bg-white px-2 text-xs dark:bg-slate-800">
+                  {[12, 14, 16, 18, 20, 22].map((size) => <option key={size} value={size}>{size}px</option>)}
+                </select>
+                <label className="flex items-center gap-1 text-[11px] font-semibold">اللون<input aria-label="لون الخط" type="color" value={entryComposerSettings.textColor} onChange={(e) => updateEntryComposerSettings({ textColor: e.target.value })} className="h-8 w-9 cursor-pointer rounded border-0 bg-transparent" /></label>
+                <button type="button" aria-label="عريض" aria-pressed={entryComposerSettings.isBold} onClick={() => updateEntryComposerSettings({ isBold: !entryComposerSettings.isBold })} className={`rounded p-2 ${entryComposerSettings.isBold ? 'bg-[#2596be] text-white' : 'bg-slate-100 dark:bg-slate-800'}`}><Bold className="h-4 w-4" /></button>
+                <button type="button" aria-label="مائل" aria-pressed={entryComposerSettings.isItalic} onClick={() => updateEntryComposerSettings({ isItalic: !entryComposerSettings.isItalic })} className={`rounded p-2 ${entryComposerSettings.isItalic ? 'bg-[#2596be] text-white' : 'bg-slate-100 dark:bg-slate-800'}`}><Italic className="h-4 w-4" /></button>
+                <button type="button" aria-label="تحته خط" aria-pressed={entryComposerSettings.isUnderline} onClick={() => updateEntryComposerSettings({ isUnderline: !entryComposerSettings.isUnderline })} className={`rounded p-2 ${entryComposerSettings.isUnderline ? 'bg-[#2596be] text-white' : 'bg-slate-100 dark:bg-slate-800'}`}><Underline className="h-4 w-4" /></button>
+              </div>
+              <div aria-label="معاينة الخط" style={{ color: entryComposerSettings.textColor, fontSize: entryComposerSettings.fontSize, fontWeight: entryComposerSettings.isBold ? 700 : 400, fontStyle: entryComposerSettings.isItalic ? 'italic' : 'normal', textDecoration: entryComposerSettings.isUnderline ? 'underline' : 'none' }} className="rounded bg-slate-50 px-2 py-1.5 dark:bg-slate-800/60">معاينة شكل الرسائل</div>
+              <button type="button" onClick={() => updateEntryComposerSettings(DEFAULT_COMPOSER_SETTINGS)} className="text-[10px] font-bold text-[#2596be]">استعادة الإعدادات الافتراضية</button>
             </div>
 
             {entryMode === 'guest' ? (
