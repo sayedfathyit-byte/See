@@ -21,13 +21,18 @@ const DURATION: Record<string, number> = {
   vip: 5000,
 }
 
+function getEffectDuration(item: QueueItem) {
+  const tier = item.gift.tier?.toLowerCase() || 'premium'
+  const theme = detectGiftEffectTheme(item.gift.name, item.gift.icon)
+  const requested = Number(item.gift.durationMs) || DURATION[tier] || 3500
+  const minimum = theme === 'car' ? 3200 : theme === 'heart' ? 2200 : 1200
+  return Math.min(7500, Math.max(minimum, requested))
+}
+
 export default function GiftStageOverlay({ gift }: { gift: GiftReceivedPayload | null }) {
   const [queue, setQueue] = useState<QueueItem[]>([])
   const [current, setCurrent] = useState<QueueItem | null>(null)
-  const [canvasActive, setCanvasActive] = useState(false)
   const [progress, setProgress] = useState(0)
-  const timerRef = useRef<number | null>(null)
-  const rafRef = useRef<number | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
@@ -35,7 +40,7 @@ export default function GiftStageOverlay({ gift }: { gift: GiftReceivedPayload |
     const tier = gift.gift.tier?.toLowerCase() || 'classic'
     const theme = detectGiftEffectTheme(gift.gift.name, gift.gift.icon)
     if (tier !== 'premium' && tier !== 'vip' && theme === 'default') return
-    setQueue((q) => [...q, { ...gift, startedAt: Date.now() }])
+    setQueue((q) => [...q, { ...gift, startedAt: Date.now() }].slice(-4))
   }, [gift])
 
   useEffect(() => {
@@ -43,28 +48,44 @@ export default function GiftStageOverlay({ gift }: { gift: GiftReceivedPayload |
     const next = queue[0]
     setQueue((q) => q.slice(1))
     setCurrent(next)
-    setCanvasActive(true)
+  }, [current, queue])
+
+  useEffect(() => {
+    if (!current) {
+      setProgress(0)
+      return
+    }
+    const dur = getEffectDuration(current)
     setProgress(0)
-    const dur = next.gift.durationMs && next.gift.durationMs >= 800
-      ? next.gift.durationMs
-      : DURATION[next.gift.tier?.toLowerCase() || 'premium'] || 3500
     const start = performance.now()
+    let raf = 0
     const tick = (now: number) => {
       const p = Math.min(1, (now - start) / dur)
       setProgress(p)
-      if (p < 1) rafRef.current = requestAnimationFrame(tick)
+      if (p < 1) raf = requestAnimationFrame(tick)
     }
-    rafRef.current = requestAnimationFrame(tick)
-    timerRef.current = window.setTimeout(() => {
+    raf = requestAnimationFrame(tick)
+    const timer = window.setTimeout(() => {
       setCurrent(null)
-      setCanvasActive(false)
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
     }, dur)
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current)
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      clearTimeout(timer)
+      cancelAnimationFrame(raf)
     }
-  }, [current, queue])
+  }, [current])
+
+  useEffect(() => {
+    if (!current) return
+    const resize = () => {
+      const canvas = canvasRef.current
+      if (!canvas) return
+      canvas.width = window.innerWidth
+      canvas.height = window.innerHeight
+    }
+    window.addEventListener('resize', resize)
+    resize()
+    return () => window.removeEventListener('resize', resize)
+  }, [current])
 
   // animated glow canvas behind gift
   useEffect(() => {
@@ -128,9 +149,7 @@ export default function GiftStageOverlay({ gift }: { gift: GiftReceivedPayload |
   const isVip = tier === 'vip' || theme === 'dragon' || theme === 'palace'
   const size = isVip ? 260 : theme === 'coffee' ? 140 : 185
   const fadeOut = progress > 0.85 ? (1 - progress) / 0.15 : 1
-  const dur = current.gift.durationMs && current.gift.durationMs >= 800
-    ? current.gift.durationMs
-    : DURATION[tier] || 3500
+  const dur = getEffectDuration(current)
   const entranceTransform =
     theme === 'plane'
       ? `translate(${(progress - 0.5) * 90}px, ${(0.5 - progress) * 45}px) scale(${0.75 + progress * 0.35})`
@@ -143,14 +162,14 @@ export default function GiftStageOverlay({ gift }: { gift: GiftReceivedPayload |
   return (
     <>
       <GiftCanvasVFX
-        active={canvasActive}
+        active={Boolean(current)}
         tier={tier as any}
         theme={theme}
         duration={dur}
-        onDone={() => setCanvasActive(false)}
       />
       <canvas ref={canvasRef} className="fixed inset-0 z-[78] pointer-events-none" style={{ width: '100vw', height: '100vh' }} />
       <div className="fixed inset-0 z-[79] pointer-events-none flex items-center justify-center" style={{ opacity: fadeOut }}>
+        {theme === 'car' && <div aria-hidden="true" className="gift-car-drive absolute left-0 top-[64vh] text-6xl sm:text-8xl">🏎️💨</div>}
         {isVip && <div className="absolute inset-0 bg-black/40 transition-opacity" style={{ opacity: Math.min(1, progress * 4) * (1 - Math.max(0, (progress - 0.7) / 0.3)) }} />}
         <div className="relative flex flex-col items-center gap-3" style={{ transform: entranceTransform, transition: 'transform 0.1s' }}>
           {/* floating gift with glow ring */}
@@ -163,7 +182,7 @@ export default function GiftStageOverlay({ gift }: { gift: GiftReceivedPayload |
               }}
             />
             <div
-              className="relative rounded-full flex items-center justify-center font-bold shadow-2xl"
+              className={`relative rounded-full flex items-center justify-center font-bold shadow-2xl ${theme === 'heart' ? 'gift-heartbeat' : ''}`}
               style={{
                 width: size,
                 height: size,

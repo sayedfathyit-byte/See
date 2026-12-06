@@ -34,6 +34,7 @@ interface RoomParticipantsSidebarProps {
   speakerMuted: boolean;
   micSpeakers: Array<{ userId: string; displayName: string; micExpiresAt: string | null }>;
   micQueue: Array<{ position: number; userId: string; displayName: string }>;
+  micRestricted: boolean;
   activeSpeakerIds: Set<string>;
   nowTick: number;
   pendingReportsCount: number;
@@ -73,6 +74,7 @@ export function RoomParticipantsSidebar(props: RoomParticipantsSidebarProps) {
     speakerMuted,
     micSpeakers,
     micQueue,
+    micRestricted,
     activeSpeakerIds,
     nowTick,
     pendingReportsCount,
@@ -243,6 +245,7 @@ export function RoomParticipantsSidebar(props: RoomParticipantsSidebarProps) {
         micSpeakers={micSpeakers}
         micQueue={micQueue}
         nowTick={nowTick}
+        micRestricted={micRestricted}
         hasMicControl={hasPerm('MIC_CONTROL')}
         onToggleTalk={props.onToggleTalk}
         onPttHoldChange={props.onPttHoldChange}

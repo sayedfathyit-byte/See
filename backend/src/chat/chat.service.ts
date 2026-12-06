@@ -69,7 +69,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
   constructor(private prisma: PrismaService) {}
 
-  onModuleInit() {
+  async onModuleInit() {
+    // Room presence and mic grants are ephemeral; clear stale rows left by a process restart.
+    await this.prisma.roomParticipant.deleteMany();
     this.cleanupOldGuests().catch(() => {});
     this.guestCleanupTimer = setInterval(() => {
       this.cleanupOldGuests().catch(() => {});
@@ -130,6 +132,59 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     return Boolean(p?.isMuted);
   }
 
+  async getRoomRestrictions(roomId: string, userId: string): Promise<string[]> {
+    const rows = await this.prisma.roomRestriction.findMany({
+      where: { roomId, userId },
+      select: { type: true },
+    });
+    return rows.map((row) => row.type);
+  }
+
+  async hasRoomRestriction(roomId: string, userId: string, type: 'CHAT' | 'MIC' | 'LISTEN') {
+    const count = await this.prisma.roomRestriction.count({ where: { roomId, userId, type } });
+    return count > 0;
+  }
+
+  async updateRoomRestrictions(roomId: string, actorId: string, targetUserId: string, types: string[], actorName?: string) {
+    const allowed = new Set(['CHAT', 'MIC', 'LISTEN']);
+    const normalized = [...new Set(types.filter((type) => allowed.has(type)))];
+    const target = await this.prisma.user.findUnique({ where: { id: targetUserId }, select: { username: true } });
+    if (!target) throw new Error('المستخدم غير موجود');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.roomRestriction.deleteMany({ where: { roomId, userId: targetUserId } });
+      if (normalized.length) {
+        await tx.roomRestriction.createMany({
+          data: normalized.map((type) => ({ roomId, userId: targetUserId, issuerId: actorId, type })),
+        });
+      }
+      if (normalized.includes('MIC')) {
+        await tx.roomParticipant.updateMany({ where: { roomId, userId: targetUserId }, data: { handRaised: false, handRaisedAt: null } });
+      }
+      await tx.roomAuditLog.create({
+        data: {
+          roomId,
+          actorId,
+          targetId: targetUserId,
+          action: 'UPDATE_RESTRICTIONS',
+          details: JSON.stringify({ actorName, targetName: target.username, restrictions: normalized }),
+        },
+      });
+    });
+    return normalized;
+  }
+
+  async logRoomWarning(roomId: string, actorId: string, targetUserId: string, message: string, actorName?: string) {
+    await this.prisma.roomAuditLog.create({
+      data: {
+        roomId,
+        actorId,
+        targetId: targetUserId,
+        action: 'WARN_USER',
+        details: JSON.stringify({ actorName, message }),
+      },
+    });
+  }
+
   async getUserRoomRank(roomId: string, userId: string): Promise<string> {
     const room = await this.prisma.room.findUnique({ where: { id: roomId } });
     if (room?.ownerUserId === userId) return 'OWNER';
@@ -162,6 +217,15 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   async joinRoom(roomId: string, userId: string, password?: string, ip?: string, deviceId?: string) {
     const room = await this.prisma.room.findUnique({ where: { id: roomId } });
     if (!room || !room.isActive) throw new Error('الغرفة غير موجودة');
+
+    const existingPresence = await this.prisma.roomParticipant.findUnique({
+      where: { roomId_userId: { roomId, userId } },
+      select: { id: true },
+    });
+    if (!existingPresence) {
+      const onlineCount = await this.prisma.roomParticipant.count({ where: { roomId } });
+      if (onlineCount >= room.capacity) throw new Error('الغرفة ممتلئة حالياً');
+    }
 
     const banFilters: any[] = [{ userId }];
     if (ip && ip !== 'unknown') banFilters.push({ ipAddress: ip });
@@ -260,11 +324,34 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       create: { roomId, userId, rank, permissions: permissionsJson },
       include: { user: { select: USER_SELECT } },
     });
-    return { ...participant, permissions, isMasterGirl: Boolean(ownAccount?.isMasterGirl) };
+    const restrictions = await this.getRoomRestrictions(roomId, userId);
+    return { ...participant, permissions, restrictions, isMasterGirl: Boolean(ownAccount?.isMasterGirl) };
   }
 
   async leaveRoom(roomId: string, userId: string) {
     await this.prisma.roomParticipant.deleteMany({ where: { roomId, userId } });
+  }
+
+  async touchParticipant(roomId: string, userId: string) {
+    await this.prisma.roomParticipant.updateMany({ where: { roomId, userId }, data: { joinedAt: new Date() } });
+  }
+
+  async getRoomIds() {
+    const rooms = await this.prisma.room.findMany({ select: { id: true } });
+    return rooms.map((room) => room.id);
+  }
+
+  async getMicParticipant(roomId: string, userId: string) {
+    if (typeof userId !== 'string' || !userId) return null;
+    return this.prisma.roomParticipant.findUnique({
+      where: { roomId_userId: { roomId, userId } },
+      select: { hasMic: true, isMuted: true, handRaised: true, micExpiresAt: true },
+    });
+  }
+
+  async hasRoomParticipant(roomId: string, userId: string) {
+    if (typeof userId !== 'string' || !userId) return false;
+    return (await this.prisma.roomParticipant.count({ where: { roomId, userId } })) > 0;
   }
 
   async logRoomPresence(roomId: string, userId: string, action: 'ROOM_ENTER' | 'ROOM_LEAVE', ip: string, deviceId?: string) {
@@ -297,22 +384,6 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     return this.getRankPower(actorRank) > this.getRankPower(targetRank);
   }
 
-  async saveMessage(roomId: string, senderId: string, text: string, style?: any, imageId?: string) {
-    const msg = await this.prisma.roomMessage.create({
-      data: { roomId, senderId, text, style: style ? JSON.stringify(style) : undefined, imageId },
-      include: { sender: { select: USER_SELECT } },
-    });
-    return { ...msg, style: msg.style ? JSON.parse(msg.style) : undefined };
-  }
-
-  async savePrivateMessage(senderId: string, receiverId: string, text: string, style?: any, imageId?: string) {
-    const msg = await this.prisma.privateMessage.create({
-      data: { senderId, receiverId, text, style: style ? JSON.stringify(style) : undefined, imageId },
-      include: { sender: { select: { id: true, username: true, displayName: true, avatarIndex: true } } },
-    });
-    return { ...msg, style: msg.style ? JSON.parse(msg.style) : undefined };
-  }
-
   async setHandRaised(roomId: string, userId: string, handRaised: boolean) {
     return this.prisma.roomParticipant.updateMany({
       where: { roomId, userId },
@@ -321,6 +392,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   }
 
   async setMic(roomId: string, targetUserId: string, hasMic: boolean, micExpiresAt: Date | null = null) {
+    if (typeof targetUserId !== 'string' || !targetUserId) return { count: 0 };
     return this.prisma.roomParticipant.updateMany({
       where: { roomId, userId: targetUserId },
       data: {
@@ -333,6 +405,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   }
 
   async extendMicExpiry(roomId: string, targetUserId: string, newExpiresAt: Date | null) {
+    if (typeof targetUserId !== 'string' || !targetUserId) return { count: 0 };
     return this.prisma.roomParticipant.updateMany({
       where: { roomId, userId: targetUserId, hasMic: true },
       data: { micExpiresAt: newExpiresAt },
@@ -458,6 +531,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     actorName?: string,
     targetIp?: string,
     targetDeviceId?: string,
+    durationMinutes?: number,
   ) {
     await this.prisma.roomParticipant.deleteMany({ where: { roomId, userId: targetUserId } });
     const target = await this.prisma.user.findUnique({ where: { id: targetUserId }, select: { username: true } });
@@ -469,6 +543,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         ipAddress: targetIp || undefined,
         deviceId: targetDeviceId || undefined,
         reason,
+        expiresAt: durationMinutes && durationMinutes > 0 ? new Date(Date.now() + durationMinutes * 60_000) : null,
       },
     });
     await this.prisma.roomAuditLog.create({
@@ -478,21 +553,13 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         targetId: targetUserId,
         action: 'BAN_USER',
         ipAddress: actorIp,
-        details: JSON.stringify({ actorName, targetName: target?.username, targetIp, targetDeviceId, reason, ip: actorIp }),
+        details: JSON.stringify({ actorName, targetName: target?.username, targetIp, targetDeviceId, reason, durationMinutes: durationMinutes || null, ip: actorIp }),
       },
     });
   }
 
   async setRoomLock(roomId: string, isLocked: boolean) {
     return this.prisma.room.update({ where: { id: roomId }, data: { isLocked } });
-  }
-
-  async clearChat(roomId: string) {
-    return this.prisma.roomMessage.updateMany({ where: { roomId, isDeleted: false }, data: { isDeleted: true } });
-  }
-
-  async deleteMessage(roomId: string, messageId: string) {
-    return this.prisma.roomMessage.updateMany({ where: { id: messageId, roomId }, data: { isDeleted: true } });
   }
 
   async setRank(
@@ -514,10 +581,19 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       const existing = await this.prisma.roomAccount.findUnique({
         where: { roomId_userId: { roomId, userId: targetUserId } },
       });
-      if (!existing?.passwordHash && (!password || password.length < 4)) {
-        throw new Error('كلمة المرور مطلوبة (4 أحرف على الأقل) لمنح رتبة في الغرفة');
+      const isGuest = user.username.startsWith('guest_');
+      const suppliedPassword = password?.trim();
+      if (isGuest && suppliedPassword && suppliedPassword.length < 4) {
+        throw new Error('كلمة مرور الزائر يجب أن تكون 4 أحرف على الأقل');
       }
-      const passwordHash = password ? await bcrypt.hash(password, 10) : existing?.passwordHash;
+      if (isGuest && !existing?.passwordHash && !suppliedPassword) {
+        throw new Error('كلمة مرور الزائر مطلوبة (4 أحرف على الأقل) لمنحه رتبة');
+      }
+      const passwordHash = isGuest
+        ? suppliedPassword
+          ? await bcrypt.hash(suppliedPassword, 10)
+          : existing?.passwordHash ?? null
+        : null;
       if (permissions === undefined) {
         permissionsJson = existing?.permissions ?? null;
       } else if (permissions === null) {
@@ -527,7 +603,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       }
       await this.prisma.roomAccount.upsert({
         where: { roomId_userId: { roomId, userId: targetUserId } },
-        update: { rank, permissions: permissionsJson, ...(passwordHash ? { passwordHash } : {}) },
+        update: { rank, permissions: permissionsJson, passwordHash },
         create: {
           roomId,
           userId: targetUserId,
@@ -563,6 +639,10 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   }
 
   async createVote(roomId: string, question: string, options: string[]) {
+    if (typeof question !== 'string' || !question.trim() || question.length > 200) throw new Error('اكتب سؤالاً لا يتجاوز 200 حرف');
+    if (!Array.isArray(options) || options.length < 2 || options.length > 10 || options.some((option) => typeof option !== 'string' || !option.trim() || option.length > 100)) {
+      throw new Error('يجب إضافة من خيارين إلى 10 خيارات، بحد أقصى 100 حرف لكل خيار');
+    }
     const vote = await this.prisma.roomVote.create({
       data: { roomId, question, options: JSON.stringify(options) },
       include: { ballots: true },
@@ -570,17 +650,24 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     return { ...vote, options: JSON.parse(vote.options) };
   }
 
-  async castVote(voteId: string, userId: string, choice: number) {
+  async castVote(roomId: string, voteId: string, userId: string, choice: number) {
+    if (typeof voteId !== 'string' || !voteId) throw new Error('التصويت غير صالح');
+    const activeVote = await this.prisma.roomVote.findFirst({ where: { id: voteId, roomId, status: 'ACTIVE' } });
+    if (!activeVote) throw new Error('التصويت غير موجود أو انتهى');
+    const options = JSON.parse(activeVote.options);
+    if (!Number.isInteger(choice) || choice < 0 || choice >= options.length) throw new Error('الاختيار غير صالح');
     await this.prisma.roomBallot.upsert({
       where: { voteId_userId: { voteId, userId } },
       update: { choice },
       create: { voteId, userId, choice },
     });
-    const vote = await this.prisma.roomVote.findUnique({ where: { id: voteId }, include: { ballots: true } });
+    const vote = await this.prisma.roomVote.findFirst({ where: { id: voteId, roomId }, include: { ballots: true } });
     return vote ? { ...vote, options: JSON.parse(vote.options) } : null;
   }
 
-  async cancelVote(voteId: string) {
-    return this.prisma.roomVote.update({ where: { id: voteId }, data: { status: 'CANCELLED' } });
+  async cancelVote(roomId: string, voteId: string) {
+    if (typeof voteId !== 'string' || !voteId) throw new Error('التصويت غير صالح');
+    const updated = await this.prisma.roomVote.updateMany({ where: { id: voteId, roomId, status: 'ACTIVE' }, data: { status: 'CANCELLED' } });
+    if (updated.count !== 1) throw new Error('التصويت غير موجود أو انتهى');
   }
 }

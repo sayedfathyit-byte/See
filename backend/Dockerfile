@@ -26,4 +26,4 @@ RUN mkdir -p /app/uploads
 ENV UPLOAD_DIR=/app/uploads
 EXPOSE 3000
 
-CMD ["sh", "-c", "npx prisma db push --skip-generate && node dist/src/main"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma db push --skip-generate && node dist/src/main"]

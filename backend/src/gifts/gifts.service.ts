@@ -56,7 +56,11 @@ export class GiftsService implements OnModuleInit {
     if (!sender || sender.coinsBalance < totalCost) throw new BadRequestException('رصيد غير كافٍ');
 
     const log = await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({ where: { id: senderId }, data: { coinsBalance: { decrement: totalCost } } });
+      const debit = await tx.user.updateMany({
+        where: { id: senderId, coinsBalance: { gte: totalCost } },
+        data: { coinsBalance: { decrement: totalCost } },
+      });
+      if (debit.count !== 1) throw new BadRequestException('رصيد غير كافٍ');
       if (convertAmount > 0) {
         await tx.user.update({ where: { id: receiverId }, data: { coinsBalance: { increment: convertAmount }, giftsScore: { increment: q } } });
       }
@@ -168,9 +172,11 @@ export class GiftsService implements OnModuleInit {
   async topupBalance(userId: string, amount: number, note?: string) {
     const amt = Math.round(Number(amount));
     if (!Number.isFinite(amt) || amt === 0) throw new BadRequestException('المبلغ غير صالح');
-    const u = await this.prisma.user.update({ where: { id: userId }, data: { coinsBalance: { increment: amt } } });
-    await this.prisma.coinTransaction.create({ data: { userId, amount: amt, type: 'ADMIN_ADJUST', note: note || 'منح رصيد من الإدارة' } });
-    return u;
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.update({ where: { id: userId }, data: { coinsBalance: { increment: amt } } });
+      await tx.coinTransaction.create({ data: { userId, amount: amt, type: 'ADMIN_ADJUST', note: note || 'منح رصيد من الإدارة' } });
+      return user;
+    });
   }
 
   async transferCoinsToRoomMod(senderId: string, roomId: string, receiverId: string, amount: number, note?: string) {
@@ -203,11 +209,12 @@ export class GiftsService implements OnModuleInit {
 
     const cleanNote = note?.trim() || null;
     const result = await this.prisma.$transaction(async (tx) => {
-      const updatedSender = await tx.user.update({
-        where: { id: senderId },
+      const debit = await tx.user.updateMany({
+        where: { id: senderId, coinsBalance: { gte: amt } },
         data: { coinsBalance: { decrement: amt } },
-        select: { coinsBalance: true },
       });
+      if (debit.count !== 1) throw new BadRequestException('رصيدك غير كافٍ');
+      const updatedSender = await tx.user.findUniqueOrThrow({ where: { id: senderId }, select: { coinsBalance: true } });
       const updatedReceiver = await tx.user.update({
         where: { id: receiverId },
         data: { coinsBalance: { increment: amt } },

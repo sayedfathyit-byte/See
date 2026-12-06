@@ -29,19 +29,39 @@ async function main() {
     await prisma.roomPlan.upsert({ where: { id: p.id }, update: p, create: p });
   }
 
-  const adminHash = await bcrypt.hash('Admin@2024', 10);
-  const admin = await prisma.user.upsert({
-    where: { username: 'admin' },
-    update: { globalRole: 'SUPER_ADMIN', nameBadge: 'ROYAL' },
-    create: {
-      username: 'admin',
-      displayName: 'إدارة الشات',
-      passwordHash: adminHash,
-      globalRole: 'SUPER_ADMIN',
-      nameBadge: 'ROYAL',
-      countryCode: 'SA',
-    },
-  });
+  const initialPassword = process.env.SEED_ADMIN_PASSWORD;
+  if (initialPassword && initialPassword.length < 12) {
+    throw new Error('SEED_ADMIN_PASSWORD must be at least 12 characters');
+  }
+  let admin = await prisma.user.findUnique({ where: { username: 'admin' } });
+  if (admin) {
+    const isLegacyDefault = await bcrypt.compare('Admin@2024', admin.passwordHash);
+    if (isLegacyDefault && !initialPassword) {
+      throw new Error('The existing admin still uses the old default password; set SEED_ADMIN_PASSWORD and run the seed again');
+    }
+    admin = await prisma.user.update({
+      where: { id: admin.id },
+      data: {
+        globalRole: 'SUPER_ADMIN',
+        nameBadge: 'ROYAL',
+        ...(isLegacyDefault ? { passwordHash: await bcrypt.hash(initialPassword!, 12) } : {}),
+      },
+    });
+  } else {
+    if (!initialPassword || initialPassword.length < 12) {
+      throw new Error('Set SEED_ADMIN_PASSWORD to a unique value of at least 12 characters before seeding a fresh database');
+    }
+    admin = await prisma.user.create({
+      data: {
+        username: 'admin',
+        displayName: 'إدارة الشات',
+        passwordHash: await bcrypt.hash(initialPassword, 12),
+        globalRole: 'SUPER_ADMIN',
+        nameBadge: 'ROYAL',
+        countryCode: 'SA',
+      },
+    });
+  }
 
   const existingRoom = await prisma.room.findFirst();
   if (!existingRoom) {

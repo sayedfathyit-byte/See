@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, ConflictException } from '@nestjs/common';
+import { Injectable, UnauthorizedException, BadRequestException, ConflictException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma/prisma.service';
 import * as bcrypt from 'bcryptjs';
@@ -11,27 +11,10 @@ export class AuthService {
     private jwtService: JwtService,
   ) {}
 
-  async register(dto: { username: string; password: string; displayName?: string; email?: string; countryCode?: string }) {
-    const existing = await this.prisma.user.findUnique({ where: { username: dto.username } });
-    if (existing) throw new ConflictException('اسم المستخدم مستخدم بالفعل');
-
-    const passwordHash = await bcrypt.hash(dto.password, 10);
-    const user = await this.prisma.user.create({
-      data: {
-        username: dto.username,
-        passwordHash,
-        displayName: dto.username,
-        email: dto.email,
-        countryCode: dto.countryCode,
-      },
-      select: { id: true, username: true, displayName: true, avatarIndex: true, globalRole: true, nameBadge: true, photoUrl: true },
-    });
-
-    const accessToken = this.jwtService.sign({ sub: user.id, username: user.username });
-    return { ok: true, user, accessToken };
-  }
-
   async login(dto: { username: string; password: string }) {
+    if (typeof dto?.username !== 'string' || typeof dto?.password !== 'string' || !dto.username.trim() || !dto.password) {
+      throw new BadRequestException('اسم المستخدم وكلمة المرور مطلوبان');
+    }
     const user = await this.prisma.user.findUnique({ where: { username: dto.username } });
     if (!user) throw new UnauthorizedException('اسم المستخدم أو كلمة المرور غير صحيحة');
     if (user.isBanned) throw new UnauthorizedException('تم حظر هذا الحساب');
@@ -44,8 +27,8 @@ export class AuthService {
     return { ok: true, user: safeUser, accessToken };
   }
 
-  async guestLogin(nickname: string) {
-    const cleanName = (nickname || 'زائر').trim().slice(0, 32) || 'زائر';
+  async guestLogin(nickname: string, requestedAvatarIndex?: number) {
+    const cleanName = (typeof nickname === 'string' ? nickname : 'زائر').trim().slice(0, 32) || 'زائر';
     const cleanLower = cleanName.toLowerCase();
     const profileOwners = await this.prisma.user.findMany({
       where: { nameBadge: { in: ['ROYAL', 'GOLD', 'SILVER'] } },
@@ -65,7 +48,9 @@ export class AuthService {
         passwordHash,
         globalRole: 'USER',
         nameBadge: 'NONE',
-        avatarIndex: Math.floor(Math.random() * 10),
+        avatarIndex: Number.isInteger(requestedAvatarIndex) && requestedAvatarIndex! >= 0 && requestedAvatarIndex! < 10
+          ? requestedAvatarIndex!
+          : 0,
       },
       select: { id: true, username: true, displayName: true, avatarIndex: true, globalRole: true, nameBadge: true },
     });
@@ -74,13 +59,18 @@ export class AuthService {
   }
 
   async roomLogin(roomId: string, username: string, password: string, ip?: string, deviceId?: string) {
+    if (typeof roomId !== 'string' || !roomId || typeof username !== 'string' || !username.trim() || typeof password !== 'string' || !password) {
+      throw new BadRequestException('اسم الملف وكلمة المرور مطلوبان');
+    }
     const account = await this.prisma.roomAccount.findFirst({
       where: { roomId, username },
       include: { user: true },
     });
 
     if (account) {
-      const hashToCheck = account.passwordHash || account.user.passwordHash;
+      const hashToCheck = account.user.username.startsWith('guest_')
+        ? account.passwordHash || account.user.passwordHash
+        : account.user.passwordHash;
       const valid = await bcrypt.compare(password, hashToCheck);
       if (!valid) throw new UnauthorizedException('اسم المستخدم أو كلمة المرور غير صحيحة');
       if (account.user.isBanned) throw new UnauthorizedException('تم حظر هذا الحساب');

@@ -171,7 +171,17 @@ export function RoomChatMessages({
             <div key={m.id} className="group flex items-center justify-between gap-2">
               <div>
                 <span className="font-bold text-indigo-600 ml-1.5">{m.senderId === user?.id ? 'أنت' : activePmChat?.peerName}:</span>
-                <span>{renderMessageContent(m.text)}</span>
+                <span
+                  style={{
+                    color: m.style?.color || undefined,
+                    fontWeight: m.style?.bold ? 700 : 400,
+                    fontStyle: m.style?.italic ? 'italic' : undefined,
+                    textDecoration: m.style?.underline ? 'underline' : undefined,
+                    fontSize: m.style?.size ? `${m.style.size}px` : undefined,
+                  }}
+                >
+                  {renderMessageContent(m.text)}
+                </span>
               </div>
               {m.senderId !== user?.id && (
                 <button

@@ -132,6 +132,9 @@ export class UsersService {
   }
 
   async updateAvatar(userId: string, data: { avatarUrl?: string; avatarIndex?: number }) {
+    if (data.avatarIndex !== undefined && (!Number.isInteger(data.avatarIndex) || data.avatarIndex < 0 || data.avatarIndex >= 10)) {
+      throw new BadRequestException('الصورة المختارة غير صالحة');
+    }
     return this.prisma.user.update({
       where: { id: userId },
       data: {

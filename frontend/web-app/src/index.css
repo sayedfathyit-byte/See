@@ -105,3 +105,8 @@
 
 @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 @keyframes giftPop { 0% { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.05); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes giftHeartbeat { 0%, 100% { transform: scale(1); } 14% { transform: scale(1.14); } 28% { transform: scale(1); } 42% { transform: scale(1.1); } 70% { transform: scale(1); } }
+@keyframes giftCarDrive { 0% { transform: translateX(-30vw) scale(.85); opacity: 0; } 8% { opacity: 1; } 88% { opacity: 1; } 100% { transform: translateX(130vw) scale(1.08); opacity: 0; } }
+.gift-heartbeat { animation: giftHeartbeat .95s ease-in-out infinite; }
+.gift-car-drive { animation: giftCarDrive 3.2s cubic-bezier(.2,.65,.3,1) both; filter: drop-shadow(0 0 18px rgba(34,211,238,.9)); }
+@media (prefers-reduced-motion: reduce) { .gift-heartbeat, .gift-car-drive { animation-duration: 1ms; } }

@@ -6,10 +6,22 @@ import { getFlagUrl } from '../data/flags';
 import { Lock, Search, Users, DoorOpen } from 'lucide-react';
 import { FriendsModal } from '../components/FriendsModal';
 import { ProfileModal } from '../components/ProfileModal';
+import { AVATAR_ASSETS, renderAvatar } from '../components/AvatarPickerModal';
+
+const AVATAR_PREFERENCE_KEY = 'seechat:preferredAvatar';
+
+function loadPreferredAvatar() {
+  try {
+    const value = Number(localStorage.getItem(AVATAR_PREFERENCE_KEY));
+    return Number.isInteger(value) && value >= 0 && value < AVATAR_ASSETS.length ? value : 0;
+  } catch {
+    return 0;
+  }
+}
 
 export default function RoomsPage() {
   const navigate = useNavigate();
-  const { user, setAuthData, logout } = useAuth();
+  const { user, token, setAuthData, logout } = useAuth();
   const [zones, setZones] = useState<any[]>([]);
   const [rooms, setRooms] = useState<any[]>([]);
   const [selectedZone, setSelectedZone] = useState<string>('ALL');
@@ -21,6 +33,8 @@ export default function RoomsPage() {
   const [nickname, setNickname] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [avatarIndex, setAvatarIndex] = useState(loadPreferredAvatar);
+  const [avatarChangedForEntry, setAvatarChangedForEntry] = useState(false);
   const [roomPassword, setRoomPassword] = useState('');
   const [entryError, setEntryError] = useState('');
   const [entryLoading, setEntryLoading] = useState(false);
@@ -47,8 +61,31 @@ export default function RoomsPage() {
   const openEntry = (room: any) => {
     setJoiningRoom(room);
     setEntryError('');
+    setAvatarChangedForEntry(false);
+    setUsername('');
+    setPassword('');
+    setRoomPassword('');
     setNickname(user?.displayName || '');
     setEntryMode(user && !user.username.startsWith('guest_') ? 'member' : 'guest');
+  };
+
+  const chooseAvatar = (index: number) => {
+    setAvatarIndex(index);
+    setAvatarChangedForEntry(true);
+    try {
+      localStorage.setItem(AVATAR_PREFERENCE_KEY, String(index));
+    } catch {}
+  };
+
+  const applyAvatarToSignedInUser = async (accessToken: string, signedInUser: any) => {
+    setAuthData(accessToken, signedInUser);
+    if (!avatarChangedForEntry) return;
+    try {
+      const { data } = await api.put('/users/me/avatar', { avatarIndex });
+      setAuthData(accessToken, { ...signedInUser, ...data });
+    } catch {
+      // Keep login successful if saving the optional avatar preference fails.
+    }
   };
 
   const handleEnterRoom = async (e: React.FormEvent) => {
@@ -63,7 +100,7 @@ export default function RoomsPage() {
           setEntryLoading(false);
           return;
         }
-        const { data } = await api.post('/auth/guest', { nickname: nickname.trim() });
+        const { data } = await api.post('/auth/guest', { nickname: nickname.trim(), avatarIndex });
         setAuthData(data.accessToken, data.user);
       } else if (entryMode === 'root') {
         const { data } = await api.post('/auth/room-login', {
@@ -71,14 +108,16 @@ export default function RoomsPage() {
           username: username.trim(),
           password,
         });
-        setAuthData(data.accessToken, data.user);
+        await applyAvatarToSignedInUser(data.accessToken, data.user);
       } else if (username.trim() && password) {
         const { data } = await api.post('/auth/login', { username: username.trim(), password });
-        setAuthData(data.accessToken, data.user);
+        await applyAvatarToSignedInUser(data.accessToken, data.user);
       } else if (!user) {
         setEntryError('يرجى إدخال اسم المستخدم وكلمة المرور');
         setEntryLoading(false);
         return;
+      } else if (avatarChangedForEntry && token) {
+        await applyAvatarToSignedInUser(token, user);
       }
       navigate(`/rooms/${joiningRoom.id}`, { state: { roomPassword } });
     } catch (err: any) {
@@ -264,6 +303,29 @@ export default function RoomsPage() {
             </div>
 
             {entryError && <div className="p-2 rounded bg-rose-100 text-rose-700 text-xs font-bold">{entryError}</div>}
+
+            <div className="space-y-1.5">
+              <p className="text-xs font-bold text-slate-600 dark:text-slate-300">اختار صورتك</p>
+              <div className="grid grid-cols-5 gap-2">
+                {AVATAR_ASSETS.map((_, index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    onClick={() => chooseAvatar(index)}
+                    aria-label={`اختيار الصورة ${index + 1}`}
+                    aria-pressed={avatarIndex === index}
+                    className={`h-12 rounded-lg border flex items-center justify-center transition ${
+                      avatarIndex === index
+                        ? 'border-[#2596be] bg-[#2596be]/15 ring-2 ring-[#2596be]/40'
+                        : 'border-slate-300 dark:border-slate-700 hover:border-[#2596be]'
+                    }`}
+                  >
+                    {renderAvatar(index, 'size-8')}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[10px] text-slate-500">اختيارك محفوظ على هذا الجهاز ويُستخدم تلقائياً للزائر. لو اخترت صورة مختلفة لملف مسجل، تُحفظ في الملف أيضاً.</p>
+            </div>
 
             {entryMode === 'guest' ? (
               <input

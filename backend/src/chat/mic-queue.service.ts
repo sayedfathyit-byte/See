@@ -1,12 +1,17 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Server } from 'socket.io';
 import { ChatService } from './chat.service';
+import { VoiceService } from '../voice/voice.service';
 
 @Injectable()
-export class MicQueueService implements OnModuleDestroy {
+export class MicQueueService implements OnModuleInit, OnModuleDestroy {
   private micTimers = new Map<string, NodeJS.Timeout>();
 
-  constructor(private chatService: ChatService) {}
+  constructor(private chatService: ChatService, private voiceService: VoiceService) {}
+
+  async onModuleInit() {
+    await this.voiceService.clearParticipants(await this.chatService.getRoomIds());
+  }
 
   onModuleDestroy() {
     for (const t of this.micTimers.values()) clearTimeout(t);
@@ -33,6 +38,7 @@ export class MicQueueService implements OnModuleDestroy {
     const timer = setTimeout(async () => {
       this.micTimers.delete(`${roomId}:${targetUserId}`);
       await this.chatService.setMic(roomId, targetUserId, false, null);
+      await this.voiceService.setCanPublish(roomId, targetUserId, false);
       server.to(roomId).emit('MicRevoked', { userId: targetUserId, byName: 'المؤقت التلقائي' });
       const cfg = await this.chatService.getRoomMicConfig(roomId);
       if (cfg?.micQueueAutoAdvance) {
@@ -51,7 +57,9 @@ export class MicQueueService implements OnModuleDestroy {
     const cfg = await this.chatService.getRoomMicConfig(roomId);
     const limitSec = forceUnlimited ? 0 : (cfg?.micTimeLimitSeconds ?? 180);
     const expiresAt = limitSec > 0 ? new Date(Date.now() + limitSec * 1000) : null;
-    await this.chatService.setMic(roomId, targetUserId, true, expiresAt);
+    const updated = await this.chatService.setMic(roomId, targetUserId, true, expiresAt);
+    if (updated.count !== 1) return;
+    await this.voiceService.setCanPublish(roomId, targetUserId, true);
     if (expiresAt) this.scheduleTimer(server, roomId, targetUserId, expiresAt);
     else this.clearMicTimer(roomId, targetUserId);
     server.to(roomId).emit('MicGranted', {
@@ -66,6 +74,7 @@ export class MicQueueService implements OnModuleDestroy {
   async revokeMic(server: Server, roomId: string, targetUserId: string, byName: string) {
     this.clearMicTimer(roomId, targetUserId);
     await this.chatService.setMic(roomId, targetUserId, false, null);
+    await this.voiceService.setCanPublish(roomId, targetUserId, false);
     server.to(roomId).emit('MicRevoked', { userId: targetUserId, byName });
     const cfg = await this.chatService.getRoomMicConfig(roomId);
     if (cfg?.micQueueAutoAdvance) {
@@ -128,6 +137,7 @@ export class MicQueueService implements OnModuleDestroy {
     const { speakers } = await this.chatService.getMicQueueAndSpeakers(roomId);
     for (const s of speakers) this.clearMicTimer(roomId, s.userId);
     await this.chatService.clearAllMics(roomId);
+    await Promise.all(speakers.map((s) => this.voiceService.setCanPublish(roomId, s.userId, false)));
     server.to(roomId).emit('MicsCleared', { roomId, byName });
     await this.broadcastQueue(server, roomId);
   }

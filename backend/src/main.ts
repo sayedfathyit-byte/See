@@ -8,17 +8,12 @@ async function bootstrap() {
   const envOrigins = process.env.CORS_ORIGINS
     ? process.env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
     : [];
-  const devOrigins = [
-    'http://localhost:5173',
-    'http://localhost:5174',
-    'http://127.0.0.1:5173',
-    'http://127.0.0.1:5174',
-  ];
+  if (process.env.NODE_ENV === 'production' && envOrigins.length === 0) {
+    throw new Error('CORS_ORIGINS must list the production web origins');
+  }
   const allowedOrigins: boolean | string[] =
     process.env.NODE_ENV === 'production'
-      ? envOrigins.length > 0
-        ? envOrigins
-        : true
+      ? envOrigins
       : true;
 
   const app = await NestFactory.create(AppModule, {

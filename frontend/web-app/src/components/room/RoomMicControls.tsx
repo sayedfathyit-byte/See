@@ -12,6 +12,7 @@ interface RoomMicControlsProps {
   micQueue: Array<{ position: number; userId: string; displayName: string }>;
   nowTick: number;
   hasMicControl: boolean;
+  micRestricted: boolean;
   onToggleTalk: () => void;
   onPttHoldChange: (holding: boolean) => void;
   onTogglePttMode: () => void;
@@ -33,6 +34,7 @@ export function RoomMicControls(props: RoomMicControlsProps) {
     micQueue,
     nowTick,
     hasMicControl,
+    micRestricted,
   } = props;
 
   return (
@@ -43,24 +45,26 @@ export function RoomMicControls(props: RoomMicControlsProps) {
           onClick={props.onToggleTalk}
           onPointerDown={() => { if (pttMode && voiceConnected && micEnabled) props.onPttHoldChange(true); }}
           onPointerUp={() => { if (pttMode && voiceConnected && micEnabled) props.onPttHoldChange(false); }}
+          title={micRestricted ? 'تم إيقاف التحدث؛ الضغط هنا يشغل الاستماع فقط' : undefined}
           className={`flex-1 h-9 rounded border font-bold text-xs flex items-center justify-center gap-1.5 ${
             micEnabled ? (pttMode ? (pttHolding ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-black') : 'bg-emerald-600 text-white') : 'bg-white dark:bg-slate-800 border-slate-400'
           }`}
         >
           <img src="/assets/talk-mic-BTJUOARZ.png" alt="" className="w-4 h-4" />
-          <span>{!micEnabled ? 'تحدث' : pttMode ? (pttHolding ? 'جاري التحدث...' : 'اضغط للتحدث (Space)') : 'إيقاف المايك'}</span>
+          <span>{!micEnabled ? (micRestricted ? 'استماع فقط' : 'تحدث') : pttMode ? (pttHolding ? 'جاري التحدث...' : 'اضغط للتحدث (Space)') : 'إيقاف المايك'}</span>
         </button>
         {room?.allowPushToTalk !== false && (
           <button
             type="button"
+            disabled={micRestricted}
             onClick={props.onTogglePttMode}
             title="تبديل وضع اضغط للتحدث (PTT)"
-            className={`h-9 px-2 rounded border text-[10px] font-bold ${pttMode ? 'bg-sky-600 text-white border-sky-700' : 'bg-white dark:bg-slate-800 border-slate-400'}`}
+            className={`h-9 px-2 rounded border text-[10px] font-bold disabled:opacity-40 ${pttMode ? 'bg-sky-600 text-white border-sky-700' : 'bg-white dark:bg-slate-800 border-slate-400'}`}
           >
             PTT
           </button>
         )}
-        <button type="button" onClick={props.onToggleHand} className={`h-9 px-2.5 rounded border ${handRaised ? 'bg-amber-400 text-black' : 'bg-white dark:bg-slate-800 border-slate-400'}`}>
+        <button type="button" disabled={micRestricted} title={micRestricted ? 'تم إيقاف التحدث بالمايك عنك في هذه الغرفة' : 'رفع اليد'} onClick={props.onToggleHand} className={`h-9 px-2.5 rounded border disabled:opacity-40 ${handRaised ? 'bg-amber-400 text-black' : 'bg-white dark:bg-slate-800 border-slate-400'}`}>
           <Hand className="w-4 h-4" />
         </button>
         <button type="button" onClick={props.onToggleSpeakerMute} className="h-9 px-2.5 rounded border bg-white dark:bg-slate-800 border-slate-400">

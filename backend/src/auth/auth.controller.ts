@@ -14,14 +14,9 @@ export class AuthController {
     return this.authService.login(body);
   }
 
-  @Post('register')
-  register(@Body() body: { username: string; password: string; displayName?: string; email?: string; countryCode?: string }) {
-    return this.authService.register(body);
-  }
-
   @Post('guest')
-  guest(@Body() body: { nickname: string }) {
-    return this.authService.guestLogin(body.nickname);
+  guest(@Body() body: { nickname: string; avatarIndex?: number }) {
+    return this.authService.guestLogin(body.nickname, body.avatarIndex);
   }
 
   @Post('room-login')

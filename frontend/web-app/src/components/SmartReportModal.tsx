@@ -46,8 +46,6 @@ export function SmartReportModal({
         reportedUserId: target.reportedUserId,
         reportedName: target.reportedName,
         sourceType: target.sourceType,
-        messageText: target.messageText,
-        contextMessages: target.contextMessages.slice(-5),
         reason,
         details: details.trim() || undefined,
       });
@@ -84,11 +82,7 @@ export function SmartReportModal({
           <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
             <div className="text-[11px] font-bold text-slate-400">الرسالة المُبلّغ عنها:</div>
             <div className="text-xs text-slate-100 break-words">{target.messageText}</div>
-            {target.contextMessages.length > 0 && (
-              <div className="text-[10px] text-sky-400 pt-1">
-                سيتم إرفاق آخر {Math.min(5, target.contextMessages.length)} رسائل سابقة تلقائياً لمساعدة المشرفين.
-              </div>
-            )}
+            <div className="text-[10px] text-sky-400 pt-1">نص الرسالة والسياق للعرض هنا فقط، ولن يُحفَظا في سجل البلاغ.</div>
           </div>
 
           <div className="space-y-1.5">
@@ -113,6 +107,7 @@ export function SmartReportModal({
 
           <div>
             <label className="block text-xs font-bold text-slate-300 mb-1">تفاصيل إضافية (اختياري):</label>
+            <p className="text-[10px] text-slate-500 mb-1">الملاحظات التي تكتبها هنا تُحفظ مع البلاغ؛ لا تنقل نص الرسالة إليها.</p>
             <textarea
               rows={2}
               value={details}

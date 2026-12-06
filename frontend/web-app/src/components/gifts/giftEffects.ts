@@ -1,4 +1,4 @@
-export type GiftEffectTheme = 'dragon' | 'car' | 'palace' | 'plane' | 'coffee' | 'default';
+export type GiftEffectTheme = 'dragon' | 'car' | 'palace' | 'plane' | 'coffee' | 'heart' | 'default';
 
 export interface GiftThemeSpec {
   theme: GiftEffectTheme;
@@ -19,6 +19,7 @@ export function detectGiftEffectTheme(name?: string | null, icon?: string | null
   if (text.includes('قصر') || text.includes('قلع') || text.includes('palace') || text.includes('castle') || text.includes('🏰')) return 'palace';
   if (text.includes('طيار') || text.includes('طائر') || text.includes('plane') || text.includes('jet') || text.includes('✈') || text.includes('🛩')) return 'plane';
   if (text.includes('قهو') || text.includes('coffee') || text.includes('☕')) return 'coffee';
+  if (text.includes('قلب') || text.includes('heart') || /❤️|💖|💕|💘|💗/.test(text)) return 'heart';
   return 'default';
 }
 
@@ -82,6 +83,18 @@ export function getGiftThemeSpec(theme: GiftEffectTheme, tier: string): GiftThem
         glowOuter: 'rgba(120,53,15,0.22)',
         ringGradient: 'linear-gradient(135deg, #92400e, #d97706, #fbbf24)',
         ringShadow: '0 0 55px rgba(217,119,6,0.7), inset 0 0 25px rgba(253,230,138,0.25)',
+        particleCountMultiplier: 1.0,
+      };
+    case 'heart':
+      return {
+        theme,
+        label: 'تأثير القلب النابض 💖',
+        colors: ['#fb7185', '#f43f5e', '#ec4899', '#fda4af', '#ffffff'],
+        rayColor: 'rgba(244,63,94,0.34)',
+        glowInner: 'rgba(251,113,133,0.58)',
+        glowOuter: 'rgba(236,72,153,0.25)',
+        ringGradient: 'linear-gradient(135deg, #fb7185, #e11d48, #f9a8d4)',
+        ringShadow: '0 0 70px rgba(244,63,94,0.78), inset 0 0 32px rgba(255,255,255,0.34)',
         particleCountMultiplier: 1.0,
       };
     default: {

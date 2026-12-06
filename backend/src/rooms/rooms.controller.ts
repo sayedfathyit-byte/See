@@ -27,11 +27,6 @@ export class RoomsController {
     return this.roomsService.getParticipants(id, limit ? parseInt(limit, 10) : 200);
   }
 
-  @Get(':id/messages')
-  getMessages(@Param('id') id: string, @Query('limit') limit?: string, @Query('cursor') cursor?: string) {
-    return this.roomsService.getMessages(id, limit ? parseInt(limit, 10) : 50, cursor);
-  }
-
   @Get(':id/management/overview')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
@@ -58,6 +53,13 @@ export class RoomsController {
   @UseGuards(JwtAuthGuard)
   getAccounts(@Param('id') id: string, @Req() req: any) {
     return this.roomsService.getManagementAccounts(id, req.user.id);
+  }
+
+  @Post(':id/management/accounts/lookup')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  lookupAccount(@Param('id') id: string, @Req() req: any, @Body() body: { username: string }) {
+    return this.roomsService.lookupManagementAccount(id, req.user.id, body.username);
   }
 
   @Post(':id/management/accounts')

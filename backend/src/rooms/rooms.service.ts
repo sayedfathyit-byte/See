@@ -78,7 +78,7 @@ export class RoomsService {
   }
 
   async getParticipants(roomId: string, limit = 200) {
-    const [participants, accounts] = await Promise.all([
+    const [participants, accounts, restrictions] = await Promise.all([
       this.prisma.roomParticipant.findMany({
         where: { roomId },
         take: Math.min(Math.max(1, Number(limit) || 200), 500),
@@ -105,42 +105,22 @@ export class RoomsService {
         where: { roomId },
         select: { userId: true, isMasterGirl: true, permissions: true },
       }),
+      this.prisma.roomRestriction.findMany({ where: { roomId }, select: { userId: true, type: true } }),
     ]);
     const accMap = new Map(accounts.map((a) => [a.userId, a]));
+    const restrictionMap = new Map<string, string[]>();
+    for (const restriction of restrictions) {
+      restrictionMap.set(restriction.userId, [...(restrictionMap.get(restriction.userId) || []), restriction.type]);
+    }
     return participants.map((p) => {
       const acc = accMap.get(p.userId);
       return {
         ...p,
         permissions: resolvePermissions(p.rank, p.permissions ?? acc?.permissions),
+        restrictions: restrictionMap.get(p.userId) || [],
         isMasterGirl: Boolean(acc?.isMasterGirl),
       };
     });
-  }
-
-  async getMessages(roomId: string, limit = 50, cursor?: string) {
-    const messages = await this.prisma.roomMessage.findMany({
-      where: { roomId, isDeleted: false },
-      orderBy: { createdAt: 'desc' },
-      take: Math.min(Math.max(1, Number(limit) || 50), 100),
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      include: {
-        sender: {
-          select: {
-            id: true,
-            username: true,
-            displayName: true,
-            avatarUrl: true,
-            avatarIndex: true,
-            nameBadge: true,
-            photoUrl: true,
-          },
-        },
-      },
-    });
-    return messages.reverse().map((m) => ({
-      ...m,
-      style: typeof m.style === 'string' ? (() => { try { return JSON.parse(m.style); } catch { return undefined; } })() : m.style,
-    }));
   }
 
   private async getActorRank(roomId: string, actorId: string): Promise<string> {
@@ -304,9 +284,24 @@ export class RoomsService {
       lockedIp: acc.lockedIp,
       lockedDeviceId: acc.lockedDeviceId,
       isMasterGirl: acc.isMasterGirl,
+      usesProfilePassword: !acc.username.startsWith('guest_'),
       createdAt: acc.createdAt,
       canEdit: actorPower > getRankPower(acc.rank) && acc.rank !== 'OWNER',
     }));
+  }
+
+  async lookupManagementAccount(roomId: string, actorId: string, username: string) {
+    await this.checkRoomManagementAccess(roomId, actorId);
+    const cleanUsername = username?.trim();
+    if (!cleanUsername) throw new ForbiddenException('اسم المستخدم مطلوب');
+    const user = await this.prisma.user.findUnique({
+      where: { username: cleanUsername },
+      select: { username: true },
+    });
+    return {
+      username: cleanUsername,
+      kind: !user ? 'new' : user.username.startsWith('guest_') ? 'guest' : 'profile',
+    };
   }
 
   async createManagementAccount(roomId: string, actorId: string, data: any) {
@@ -315,13 +310,6 @@ export class RoomsService {
     const actorPower = getRankPower(actorRank);
     const cleanUsername = data.username?.trim();
     if (!cleanUsername) throw new ForbiddenException('اسم المستخدم مطلوب');
-    if (!data.password || data.password.length < 4) {
-      // Allow if user already exists (use their existing password hash)
-      const existingUser = await this.prisma.user.findUnique({ where: { username: cleanUsername } });
-      if (!existingUser) {
-        throw new ForbiddenException('كلمة المرور مطلوبة (4 أحرف على الأقل)');
-      }
-    }
     const targetRank = data.rank || 'MEMBER';
     if (!MANAGEABLE_RANKS.includes(targetRank)) {
       throw new ForbiddenException('لا يمكن إضافة هذه الرتبة من لوحة إدارة الغرفة');
@@ -331,25 +319,20 @@ export class RoomsService {
     }
 
     let user = await this.prisma.user.findUnique({ where: { username: cleanUsername } });
-    let passwordHash: string;
-    if (data.password && data.password.length >= 4) {
-      passwordHash = await bcrypt.hash(data.password, 10);
-    } else if (user) {
-      const existing = await this.prisma.roomAccount.findUnique({ where: { roomId_userId: { roomId, userId: user.id } } });
-      passwordHash = existing?.passwordHash || (await bcrypt.hash(cleanUsername, 10));
-    } else {
-      throw new ForbiddenException('كلمة المرور مطلوبة (4 أحرف على الأقل)');
-    }
+    const suppliedPassword = typeof data.password === 'string' ? data.password.trim() : '';
+    let passwordHash: string | null = null;
     if (!user) {
-      user = await this.prisma.user.create({
-        data: {
-          username: cleanUsername,
-          displayName: cleanUsername,
-          passwordHash,
-          globalRole: 'USER',
-          avatarIndex: Math.floor(Math.random() * 10),
-        },
-      });
+      throw new ForbiddenException('الملف غير موجود؛ إنشاء الملفات متاح من لوحة الإدارة فقط');
+    }
+    if (user.username.startsWith('guest_')) {
+      const existing = await this.prisma.roomAccount.findUnique({ where: { roomId_userId: { roomId, userId: user.id } } });
+      if (suppliedPassword && suppliedPassword.length < 4) {
+        throw new ForbiddenException('كلمة مرور الزائر يجب أن تكون 4 أحرف على الأقل');
+      }
+      passwordHash = suppliedPassword
+        ? await bcrypt.hash(suppliedPassword, 10)
+        : existing?.passwordHash ?? null;
+      if (!passwordHash) throw new ForbiddenException('كلمة مرور الزائر مطلوبة (4 أحرف على الأقل)');
     }
 
     const permissionsJson = Array.isArray(data.permissions)
@@ -406,7 +389,12 @@ export class RoomsService {
 
     const updated = await this.prisma.roomAccount.update({
       where: { id: accountId },
-      data: { rank: newRank, hasRootPanel: getRankPower(newRank) >= 80, isMasterRoot: newRank === 'MASTER_ROOT' },
+      data: {
+        rank: newRank,
+        hasRootPanel: getRankPower(newRank) >= 80,
+        isMasterRoot: newRank === 'MASTER_ROOT',
+        ...(!account.username.startsWith('guest_') ? { passwordHash: null } : {}),
+      },
     });
     await this.prisma.roomParticipant.updateMany({ where: { roomId, userId: account.userId }, data: { rank: newRank } });
     await this.prisma.roomAuditLog.create({
@@ -422,6 +410,9 @@ export class RoomsService {
     const account = await this.prisma.roomAccount.findUnique({ where: { id: accountId } });
     if (!account || account.roomId !== roomId) throw new NotFoundException('الحساب غير موجود');
     if (getRankPower(account.rank) >= actorPower) throw new ForbiddenException('غير مصرح');
+    if (!account.username.startsWith('guest_')) {
+      throw new ForbiddenException('هذا الملف يستخدم كلمة مروره الشخصية؛ غيّرها من إعدادات الملف');
+    }
     const passwordHash = await bcrypt.hash(newPassword, 10);
     await this.prisma.roomAccount.update({ where: { id: accountId }, data: { passwordHash } });
     return { ok: true, message: 'تم تغيير كلمة المرور بنجاح' };

@@ -38,7 +38,12 @@ export class AdminService {
         where: { status: 'PENDING' },
         orderBy: { createdAt: 'desc' },
         take: 5,
-        include: {
+        select: {
+          id: true,
+          reportedName: true,
+          reason: true,
+          status: true,
+          createdAt: true,
           room: { select: { id: true, title: true } },
           reporter: { select: { id: true, displayName: true } },
         },
@@ -114,6 +119,9 @@ export class AdminService {
   }) {
     const cleanUsername = data.username?.trim();
     if (!cleanUsername) throw new BadRequestException('اسم المستخدم مطلوب');
+    if (cleanUsername.toLowerCase().startsWith('guest_')) {
+      throw new BadRequestException('الأسماء التي تبدأ بـ guest_ مخصصة للزوار');
+    }
     if (!data.password || data.password.length < 4) {
       throw new BadRequestException('كلمة المرور مطلوبة (4 أحرف على الأقل)');
     }
@@ -155,6 +163,9 @@ export class AdminService {
   async updateUserDisplayName(id: string, displayName: string) {
     const clean = displayName?.trim();
     if (!clean) throw new BadRequestException('الاسم مطلوب');
+    if (clean.toLowerCase().startsWith('guest_')) {
+      throw new BadRequestException('الأسماء التي تبدأ بـ guest_ مخصصة للزوار');
+    }
     const existing = await this.prisma.user.findFirst({ where: { username: clean, id: { not: id } } });
     if (existing) throw new ConflictException('هذا الاسم مستخدم بالفعل');
     const updated = await this.prisma.user.update({
@@ -225,27 +236,32 @@ export class AdminService {
     isFeatured?: boolean;
   }) {
     let ownerUserId: string | undefined;
-    let ownerPasswordHash: string | undefined;
+    let ownerRoomPasswordHash: string | null = null;
     const cleanOwner = data.ownerUsername?.trim();
     if (cleanOwner) {
       let owner = await this.prisma.user.findUnique({ where: { username: cleanOwner } });
       if (!owner) {
-        const pw = data.ownerPassword && data.ownerPassword.length >= 4 ? data.ownerPassword : '123456';
-        ownerPasswordHash = await bcrypt.hash(pw, 10);
+        if (cleanOwner.toLowerCase().startsWith('guest_')) {
+          throw new BadRequestException('الأسماء التي تبدأ بـ guest_ مخصصة للزوار');
+        }
+        if (!data.ownerPassword || data.ownerPassword.length < 4) {
+          throw new BadRequestException('كلمة مرور الملف مطلوبة (4 أحرف على الأقل) لإنشاء المالك');
+        }
+        const profilePasswordHash = await bcrypt.hash(data.ownerPassword, 10);
         owner = await this.prisma.user.create({
           data: {
             username: cleanOwner,
             displayName: cleanOwner,
-            passwordHash: ownerPasswordHash,
+            passwordHash: profilePasswordHash,
             globalRole: 'USER',
             avatarIndex: Math.floor(Math.random() * 10),
           },
         });
-      } else {
-        ownerPasswordHash =
-          data.ownerPassword && data.ownerPassword.length >= 4
-            ? await bcrypt.hash(data.ownerPassword, 10)
-            : owner.passwordHash;
+      } else if (owner.username.toLowerCase().startsWith('guest_')) {
+        if (!data.ownerPassword || data.ownerPassword.length < 4) {
+          throw new BadRequestException('كلمة مرور الزائر مطلوبة (4 أحرف على الأقل)');
+        }
+        ownerRoomPasswordHash = await bcrypt.hash(data.ownerPassword, 10);
       }
       ownerUserId = owner.id;
     }
@@ -271,7 +287,7 @@ export class AdminService {
           userId: ownerUserId,
           rank: 'OWNER',
           username: cleanOwner!,
-          passwordHash: ownerPasswordHash,
+          passwordHash: ownerRoomPasswordHash,
           hasRootPanel: true,
           isMasterRoot: true,
         },
@@ -335,26 +351,44 @@ export class AdminService {
     });
   }
 
-  async addRoomAccount(roomId: string, data: { username: string; password: string; rank?: string; isMasterGirl?: boolean }) {
+  async addRoomAccount(roomId: string, data: { username: string; password?: string; rank?: string; isMasterGirl?: boolean }) {
     const clean = data.username?.trim();
-    if (!clean || !data.password || data.password.length < 4) {
-      throw new BadRequestException('اسم المستخدم وكلمة المرور (4+) مطلوبان');
-    }
+    if (!clean) throw new BadRequestException('اسم المستخدم مطلوب');
     const allowedRootRanks = ['OWNER', 'MASTER_ROOT', 'ROOT'];
     const rank = allowedRootRanks.includes(data.rank || '') ? data.rank! : 'ROOT';
-    const pwHash = await bcrypt.hash(data.password, 10);
+    const suppliedPassword = typeof data.password === 'string' ? data.password.trim() : '';
     let user = await this.prisma.user.findUnique({ where: { username: clean } });
     if (!user) {
+      if (clean.toLowerCase().startsWith('guest_')) {
+        throw new BadRequestException('الأسماء التي تبدأ بـ guest_ مخصصة للزوار');
+      }
+      if (suppliedPassword.length < 4) {
+        throw new BadRequestException('كلمة مرور الملف مطلوبة (4 أحرف على الأقل) لإنشاء ملف جديد');
+      }
+      const profilePasswordHash = await bcrypt.hash(suppliedPassword, 10);
       user = await this.prisma.user.create({
-        data: { username: clean, displayName: clean, passwordHash: pwHash, globalRole: 'USER' },
+        data: { username: clean, displayName: clean, passwordHash: profilePasswordHash, globalRole: 'USER' },
       });
+    }
+    const existingAccount = await this.prisma.roomAccount.findUnique({
+      where: { roomId_userId: { roomId, userId: user.id } },
+    });
+    let roomPasswordHash: string | null = null;
+    if (user.username.startsWith('guest_')) {
+      if (suppliedPassword && suppliedPassword.length < 4) {
+        throw new BadRequestException('كلمة مرور الزائر يجب أن تكون 4 أحرف على الأقل');
+      }
+      roomPasswordHash = suppliedPassword
+        ? await bcrypt.hash(suppliedPassword, 10)
+        : existingAccount?.passwordHash ?? null;
+      if (!roomPasswordHash) throw new BadRequestException('كلمة مرور الزائر مطلوبة (4 أحرف على الأقل)');
     }
     return this.prisma.roomAccount.upsert({
       where: { roomId_userId: { roomId, userId: user.id } },
       update: {
         rank,
         username: clean,
-        passwordHash: pwHash,
+        passwordHash: roomPasswordHash,
         hasRootPanel: ['OWNER', 'MASTER_ROOT', 'ROOT'].includes(rank),
         isMasterRoot: rank === 'MASTER_ROOT',
         isMasterGirl: Boolean(data.isMasterGirl),
@@ -364,7 +398,7 @@ export class AdminService {
         userId: user.id,
         rank,
         username: clean,
-        passwordHash: pwHash,
+        passwordHash: roomPasswordHash,
         hasRootPanel: ['OWNER', 'MASTER_ROOT', 'ROOT'].includes(rank),
         isMasterRoot: rank === 'MASTER_ROOT',
         isMasterGirl: Boolean(data.isMasterGirl),
@@ -373,13 +407,22 @@ export class AdminService {
   }
 
   async updateRoomAccount(accountId: string, data: { rank?: string; password?: string }) {
+    const account = await this.prisma.roomAccount.findUnique({
+      where: { id: accountId },
+      include: { user: { select: { username: true } } },
+    });
+    if (!account) throw new NotFoundException('حساب الغرفة غير موجود');
     const updateData: any = {};
     if (data.rank) {
       updateData.rank = data.rank;
       updateData.hasRootPanel = ['OWNER', 'MASTER_ROOT', 'ROOT'].includes(data.rank);
       updateData.isMasterRoot = data.rank === 'MASTER_ROOT';
+      if (!account.user.username.startsWith('guest_')) updateData.passwordHash = null;
     }
     if (data.password && data.password.length >= 4) {
+      if (!account.user.username.startsWith('guest_')) {
+        throw new BadRequestException('هذا الملف يستخدم كلمة مروره الشخصية؛ غيّرها من إعدادات الملف');
+      }
       updateData.passwordHash = await bcrypt.hash(data.password, 10);
     }
     return this.prisma.roomAccount.update({ where: { id: accountId }, data: updateData });
@@ -433,17 +476,36 @@ export class AdminService {
   }
 
   async getReports(status?: string) {
-    return this.prisma.roomReport.findMany({
+    const reports = await this.prisma.roomReport.findMany({
       where: status && status !== 'ALL' ? { status } : undefined,
       orderBy: { createdAt: 'desc' },
       take: 100,
-      include: {
+      select: {
+        id: true,
+        roomId: true,
+        reporterId: true,
+        reportedUserId: true,
+        reportedName: true,
+        sourceType: true,
+        reason: true,
+        details: true,
+        status: true,
+        resolvedById: true,
+        resolvedNote: true,
+        createdAt: true,
+        resolvedAt: true,
         room: { select: { id: true, title: true } },
         reporter: { select: { id: true, username: true, displayName: true } },
         reportedUser: { select: { id: true, username: true, displayName: true, isBanned: true } },
         resolvedBy: { select: { id: true, username: true, displayName: true } },
       },
     });
+    return reports.map((report) => ({
+      ...report,
+      messageText: 'محتوى الرسالة غير محفوظ',
+      contextJson: null,
+      context: [],
+    }));
   }
 
   async resolveReport(
@@ -451,7 +513,10 @@ export class AdminService {
     adminId: string,
     body: { status: 'RESOLVED' | 'DISMISSED' | 'PENDING'; resolvedNote?: string; banReportedUser?: boolean },
   ) {
-    const report = await this.prisma.roomReport.findUnique({ where: { id } });
+    const report = await this.prisma.roomReport.findUnique({
+      where: { id },
+      select: { id: true, reportedUserId: true },
+    });
     if (!report) throw new NotFoundException('البلاغ غير موجود');
 
     const allowed = new Set(['PENDING', 'RESOLVED', 'DISMISSED']);
@@ -464,7 +529,7 @@ export class AdminService {
       });
     }
 
-    return this.prisma.roomReport.update({
+    const updated = await this.prisma.roomReport.update({
       where: { id },
       data: {
         status: nextStatus,
@@ -472,11 +537,25 @@ export class AdminService {
         resolvedNote: body.resolvedNote?.trim() || null,
         resolvedAt: nextStatus === 'PENDING' ? null : new Date(),
       },
-      include: {
+      select: {
+        id: true,
+        roomId: true,
+        reporterId: true,
+        reportedUserId: true,
+        reportedName: true,
+        sourceType: true,
+        reason: true,
+        details: true,
+        status: true,
+        resolvedById: true,
+        resolvedNote: true,
+        createdAt: true,
+        resolvedAt: true,
         room: { select: { id: true, title: true } },
         reporter: { select: { id: true, username: true, displayName: true } },
         reportedUser: { select: { id: true, username: true, displayName: true, isBanned: true } },
       },
     });
+    return { ...updated, messageText: 'محتوى الرسالة غير محفوظ', contextJson: null, context: [] };
   }
 }

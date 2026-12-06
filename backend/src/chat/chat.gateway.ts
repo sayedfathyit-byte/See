@@ -13,6 +13,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ChatService } from './chat.service';
 import { MicQueueService } from './mic-queue.service';
 import { GiftsService } from '../gifts/gifts.service';
+import { VoiceService } from '../voice/voice.service';
 
 interface ConnectedClient {
   userId: string;
@@ -42,12 +43,20 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   private userSockets = new Map<string, Set<string>>();
   private eventTimes = new Map<string, number[]>();
   private pmPrivacy = new Map<string, string>();
+  private readonly roomScopedEvents = new Set([
+    'LeaveRoom', 'SendMessage', 'SendPrivateMessage', 'SetTyping', 'RaiseHand', 'LowerHand',
+    'GrantMic', 'RevokeMic', 'ExtendMicTime', 'ResetMicTime', 'ToggleUnlimitedMic', 'MicClear',
+    'UpdateRoomAmbient', 'Mute', 'RestrictUser', 'WarnUser', 'Kick', 'Ban', 'LockRoom', 'UnlockRoom', 'ClearChat', 'DeleteMessage',
+    'GrantRank', 'StartVote', 'CastVote', 'CancelVote', 'Broadcast', 'SendGift', 'TransferCoins',
+    'SetStatus', 'SetPmPrivacy', 'NotifySettingsUpdated', 'RoomHeartbeat',
+  ]);
 
   constructor(
     private jwtService: JwtService,
     private chatService: ChatService,
     private micQueue: MicQueueService,
     private giftsService: GiftsService,
+    private voiceService: VoiceService,
   ) {
     ChatGateway.instance = this;
   }
@@ -96,7 +105,15 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
         if (!user || user.isBanned) return next(new Error('User not found or banned'));
 
         socket.user = user;
-        socket.use(([eventName]: any[], evNext: (err?: Error) => void) => {
+        socket.use((packet: any[], evNext: (err?: Error) => void) => {
+          const [eventName, payload] = packet;
+          if (this.roomScopedEvents.has(eventName)) {
+            const info = this.clients.get(socket.id);
+            if (typeof payload?.roomId !== 'string' || !payload.roomId || !info || info.roomId !== payload.roomId) {
+              socket.emit('RoomError', { message: 'يجب دخول الغرفة لتنفيذ هذا الطلب' });
+              return evNext(new Error('ROOM_MEMBERSHIP_REQUIRED'));
+            }
+          }
           const now = Date.now();
           const list = (this.eventTimes.get(socket.id) || []).filter((t) => now - t < 5000);
           list.push(now);
@@ -145,10 +162,11 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
       sockets.delete(client.id);
       if (sockets.size === 0) this.userSockets.delete(info.userId);
     }
-    if (info.roomId) {
+    if (info.roomId && !this.hasOtherSocketInRoom(info.userId, info.roomId)) {
       const leftRoomId = info.roomId;
       info.roomId = undefined;
       this.micQueue.clearMicTimer(leftRoomId, info.userId);
+      await this.voiceService.removeParticipant(leftRoomId, info.userId);
       await this.chatService.logRoomPresence(leftRoomId, info.userId, 'ROOM_LEAVE', info.ip, info.deviceId);
       await this.chatService.leaveRoom(leftRoomId, info.userId);
       this.server.to(leftRoomId).emit('ParticipantLeft', { roomId: leftRoomId, userId: info.userId });
@@ -156,16 +174,31 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     }
   }
 
+  private hasOtherSocketInRoom(userId: string, roomId: string, exceptSocketId?: string): boolean {
+    const sockets = this.userSockets.get(userId);
+    if (!sockets) return false;
+    for (const socketId of sockets) {
+      if (socketId === exceptSocketId) continue;
+      if (this.clients.get(socketId)?.roomId === roomId) return true;
+    }
+    return false;
+  }
+
   @SubscribeMessage('JoinRoom')
   async handleJoinRoom(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; password?: string }) {
     const info = this.clients.get(client.id);
-    if (!info) return;
+    if (!info || typeof data?.roomId !== 'string' || !data.roomId.trim()) return;
     try {
       if (info.roomId && info.roomId !== data.roomId) {
         client.leave(info.roomId);
-        await this.chatService.logRoomPresence(info.roomId, info.userId, 'ROOM_LEAVE', info.ip);
-        await this.chatService.leaveRoom(info.roomId, info.userId);
-        this.server.to(info.roomId).emit('ParticipantLeft', { roomId: info.roomId, userId: info.userId });
+        if (!this.hasOtherSocketInRoom(info.userId, info.roomId, client.id)) {
+          this.micQueue.clearMicTimer(info.roomId, info.userId);
+          await this.voiceService.removeParticipant(info.roomId, info.userId);
+          await this.chatService.logRoomPresence(info.roomId, info.userId, 'ROOM_LEAVE', info.ip, info.deviceId);
+          await this.chatService.leaveRoom(info.roomId, info.userId);
+          this.server.to(info.roomId).emit('ParticipantLeft', { roomId: info.roomId, userId: info.userId });
+        }
+        info.roomId = undefined;
       }
       const participant = await this.chatService.joinRoom(data.roomId, info.userId, data.password, info.ip, info.deviceId);
       info.roomId = data.roomId;
@@ -183,12 +216,16 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   @SubscribeMessage('LeaveRoom')
   async handleLeaveRoom(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string }) {
     const info = this.clients.get(client.id);
-    if (!info) return;
+    if (!info || info.roomId !== data.roomId) return;
     client.leave(data.roomId);
-    await this.chatService.logRoomPresence(data.roomId, info.userId, 'ROOM_LEAVE', info.ip);
+    info.roomId = undefined;
+    if (this.hasOtherSocketInRoom(info.userId, data.roomId)) return;
+    this.micQueue.clearMicTimer(data.roomId, info.userId);
+    await this.voiceService.removeParticipant(data.roomId, info.userId);
+    await this.chatService.logRoomPresence(data.roomId, info.userId, 'ROOM_LEAVE', info.ip, info.deviceId);
     await this.chatService.leaveRoom(data.roomId, info.userId);
-    if (info.roomId === data.roomId) info.roomId = undefined;
     this.server.to(data.roomId).emit('ParticipantLeft', { roomId: data.roomId, userId: info.userId });
+    await this.micQueue.broadcastQueue(this.server, data.roomId);
   }
 
   private sanitizeStyle(style: any) {
@@ -212,9 +249,14 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     @MessageBody() data: { roomId: string; text: string; style?: any; imageId?: string },
   ) {
     const info = this.clients.get(client.id);
-    if (!info || (!data.text?.trim() && !data.imageId)) return;
+    if (!info || typeof data.text !== 'string' || data.text.length > 2000 || (!data.text.trim() && !data.imageId)) return;
+    if (data.imageId && !/^chat_[a-f0-9-]{36}\.(png|jpe?g|gif|webp)$/i.test(data.imageId)) return;
     if (await this.chatService.isUserMuted(data.roomId, info.userId)) {
       client.emit('Error', { message: 'أنت مكتوم حالياً ولا يمكنك إرسال رسائل.' });
+      return;
+    }
+    if (await this.chatService.hasRoomRestriction(data.roomId, info.userId, 'CHAT')) {
+      client.emit('Error', { message: 'تم إيقاف الكتابة عنك في هذه الغرفة.' });
       return;
     }
 
@@ -252,16 +294,42 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   @SubscribeMessage('SendPrivateMessage')
   async handleSendPrivateMessage(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { receiverId: string; text: string; style?: any; imageId?: string },
+    @MessageBody() data: { roomId: string; receiverId: string; text: string; style?: any; imageId?: string },
   ) {
     const info = this.clients.get(client.id);
-    if (!info || (!data.text?.trim() && !data.imageId)) return;
+    if (!info || typeof data.text !== 'string' || data.text.length > 2000 || (!data.text.trim() && !data.imageId)) return;
+    const filters = await this.chatService.getRoomFilters(data.roomId);
+    if (await this.chatService.isUserMuted(data.roomId, info.userId)) {
+      client.emit('Error', { message: 'أنت مكتوم حالياً ولا يمكنك إرسال رسائل.' });
+      return;
+    }
+    if (await this.chatService.hasRoomRestriction(data.roomId, info.userId, 'CHAT')) {
+      client.emit('Error', { message: 'تم إيقاف الكتابة عنك في هذه الغرفة.' });
+      return;
+    }
+    if (data.imageId && !/^chat_[a-f0-9-]{36}\.(png|jpe?g|gif|webp)$/i.test(data.imageId)) return;
+    if (data.imageId && filters && !filters.allowPictures) {
+      client.emit('Error', { message: 'إرسال الصور غير مسموح في هذه الغرفة.' });
+      return;
+    }
+    const senderRank = await this.chatService.getUserRoomRank(data.roomId, info.userId);
+    const senderPower = this.chatService.getRankPower(senderRank);
+    if (filters?.whoCanSendPm === 'MEMBERS_ONLY' && senderPower < 20) {
+      client.emit('Error', { message: 'الرسائل الخاصة متاحة للأعضاء فقط في هذه الغرفة.' });
+      return;
+    }
+    if (filters?.whoCanSendPm === 'ADMINS_ONLY' && senderPower < 40) {
+      client.emit('Error', { message: 'الرسائل الخاصة متاحة للمشرفين فقط في هذه الغرفة.' });
+      return;
+    }
+    const targetInRoom = Array.from(this.userSockets.get(data.receiverId) || []).some((sid) => this.clients.get(sid)?.roomId === data.roomId);
+    if (!targetInRoom || data.receiverId === info.userId) return;
     const privacy = this.pmPrivacy.get(data.receiverId) || 'EVERYONE';
     if (privacy === 'NONE') {
       client.emit('Error', { message: 'هذا العضو أغلق استقبال الرسائل الخاصة.' });
       return;
     }
-    if (privacy === 'MEMBERS_AND_MODS' && info.username.startsWith('guest_')) {
+    if (privacy === 'MEMBERS_AND_MODS' && senderPower < 20) {
       client.emit('Error', { message: 'هذا العضو يقبل الرسائل الخاصة من الأعضاء والمشرفين فقط.' });
       return;
     }
@@ -284,9 +352,11 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   }
 
   @SubscribeMessage('SetTyping')
-  handleSetTyping(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; isTyping: boolean }) {
+  async handleSetTyping(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; isTyping: boolean }) {
     const info = this.clients.get(client.id);
     if (!info) return;
+    if (typeof data.isTyping !== 'boolean') return;
+    if (await this.chatService.hasRoomRestriction(data.roomId, info.userId, 'CHAT')) return;
     client.to(data.roomId).emit('ParticipantTyping', { userId: info.userId, displayName: info.displayName, isTyping: data.isTyping });
   }
 
@@ -294,9 +364,19 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   async handleRaiseHand(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string }) {
     const info = this.clients.get(client.id);
     if (!info) return;
+    if (await this.chatService.hasRoomRestriction(data.roomId, info.userId, 'MIC')) {
+      client.emit('RoomError', { message: 'تم إيقاف التحدث بالمايك عنك في هذه الغرفة.' });
+      return;
+    }
     await this.chatService.setHandRaised(data.roomId, info.userId, true);
     this.server.to(data.roomId).emit('HandRaised', { userId: info.userId });
     await this.micQueue.broadcastQueue(this.server, data.roomId);
+  }
+
+  @SubscribeMessage('RoomHeartbeat')
+  async handleRoomHeartbeat(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string }) {
+    const info = this.clients.get(client.id);
+    if (info?.roomId === data.roomId) await this.chatService.touchParticipant(data.roomId, info.userId);
   }
 
   @SubscribeMessage('LowerHand')
@@ -308,6 +388,7 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
       if (!(await this.hasPermission(data.roomId, info.userId, 'MIC_CONTROL'))) return;
       targetId = data.targetUserId;
     }
+    if (!(await this.chatService.hasRoomParticipant(data.roomId, targetId))) return;
     await this.chatService.setHandRaised(data.roomId, targetId, false);
     this.server.to(data.roomId).emit('HandLowered', { userId: targetId });
     await this.micQueue.broadcastQueue(this.server, data.roomId);
@@ -328,35 +409,52 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   }
 
   @SubscribeMessage('GrantMic')
-  async handleGrantMic(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; targetUserId?: string }) {
+  async handleGrantMic(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; targetUserId?: string; requestId?: string }) {
     const info = this.clients.get(client.id);
     if (!info) return;
+    if (data.targetUserId !== undefined && (typeof data.targetUserId !== 'string' || !data.targetUserId)) return;
     const targetId = data.targetUserId || info.userId;
     const isSelf = targetId === info.userId;
+    const requestId = typeof data.requestId === 'string' ? data.requestId : undefined;
+    const deny = (message: string) => {
+      if (requestId) client.emit('MicGrantResult', { requestId, ok: false, message });
+      else client.emit('RoomError', { message });
+    };
+    if (await this.chatService.hasRoomRestriction(data.roomId, targetId, 'MIC')) {
+      return deny('تم إيقاف التحدث بالمايك عن هذا العضو في هذه الغرفة');
+    }
     const cfg = await this.chatService.getRoomMicConfig(data.roomId);
+    const targetStatus = await this.chatService.getMicParticipant(data.roomId, targetId);
+    if (!targetStatus) return deny('يجب أن يكون المتحدث داخل الغرفة');
+    if (targetStatus.isMuted) return deny('لا يمكن فتح المايك أثناء كتمك');
     if (!isSelf) {
       if (!(await this.hasPermission(data.roomId, info.userId, 'MIC_CONTROL'))) return;
     } else {
       const canMod = await this.hasPermission(data.roomId, info.userId, 'MIC_CONTROL');
-      if (!canMod && cfg?.whoCanSpeak !== 'EVERYONE') {
-        client.emit('RoomError', { message: 'التحدث بالمايك مقيد في هذه الغرفة، ارفع يدك أولاً' });
-        return;
-      }
-      const { speakers } = await this.chatService.getMicQueueAndSpeakers(data.roomId);
-      const maxMics = cfg?.maxConcurrentMics ?? 4;
-      if (!speakers.some((s) => s.userId === targetId) && speakers.length >= maxMics) {
-        client.emit('RoomError', { message: `عدد المايكات ممتلئ (${maxMics})، ارفع يدك للدخول في الطابور` });
-        return;
+      const rankPower = this.chatService.getRankPower(await this.chatService.getUserRoomRank(data.roomId, info.userId));
+      const speakingAllowed = cfg?.whoCanSpeak === 'EVERYONE'
+        || (cfg?.whoCanSpeak === 'MEMBERS_ONLY' && rankPower >= 20)
+        || (cfg?.whoCanSpeak === 'ADMINS_ONLY' && rankPower >= 40);
+      if (!canMod && !speakingAllowed) {
+        return deny('التحدث بالمايك مقيد في هذه الغرفة، ارفع يدك ليوافق المشرف');
       }
     }
+    const { speakers } = await this.chatService.getMicQueueAndSpeakers(data.roomId);
+    const maxMics = cfg?.maxConcurrentMics ?? 4;
+    if (!speakers.some((s) => s.userId === targetId) && speakers.length >= maxMics) {
+      return deny(`عدد المايكات ممتلئ (${maxMics})، ارفع يدك للدخول في الطابور`);
+    }
     await this.micQueue.grantMic(this.server, data.roomId, targetId, info.displayName, false);
+    if (isSelf && requestId) client.emit('MicGrantResult', { requestId, ok: true });
   }
 
   @SubscribeMessage('RevokeMic')
   async handleRevokeMic(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; targetUserId?: string }) {
     const info = this.clients.get(client.id);
     if (!info) return;
+    if (data.targetUserId !== undefined && (typeof data.targetUserId !== 'string' || !data.targetUserId)) return;
     const targetId = data.targetUserId || info.userId;
+    if (!(await this.chatService.getMicParticipant(data.roomId, targetId))) return;
     const isSelf = targetId === info.userId;
     if (!isSelf) {
       if (!(await this.hasPermission(data.roomId, info.userId, 'MIC_CONTROL'))) return;
@@ -413,30 +511,92 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   @SubscribeMessage('Mute')
   async handleMute(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; targetUserId: string; isMuted: boolean }) {
     const info = this.clients.get(client.id);
+    if (typeof data.targetUserId !== 'string' || !data.targetUserId || typeof data.isMuted !== 'boolean') return;
     if (!info || !(await this.hasPermission(data.roomId, info.userId, 'MUTE'))) return;
+    if (!(await this.chatService.hasRoomParticipant(data.roomId, data.targetUserId))) return;
     if (!(await this.chatService.canModerateTarget(data.roomId, info.userId, data.targetUserId))) {
       client.emit('RoomError', { message: 'لا يمكنك كتم مالك الغرفة أو من هو أعلى منك رتبة' });
       return;
     }
     await this.chatService.setMuted(data.roomId, info.userId, data.targetUserId, data.isMuted, info.ip, info.displayName);
+    if (data.isMuted && (await this.chatService.getMicParticipant(data.roomId, data.targetUserId))?.hasMic) {
+      await this.micQueue.revokeMic(this.server, data.roomId, data.targetUserId, info.displayName);
+    }
     this.server.to(data.roomId).emit('ParticipantMuted', { userId: data.targetUserId, isMuted: data.isMuted, byName: info.displayName });
+  }
+
+  @SubscribeMessage('RestrictUser')
+  async handleRestrictUser(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { roomId: string; targetUserId: string; restrictions: string[] },
+  ) {
+    const info = this.clients.get(client.id);
+    const allowedTypes = new Set(['CHAT', 'MIC', 'LISTEN']);
+    if (!info || typeof data?.targetUserId !== 'string' || !data.targetUserId || !Array.isArray(data.restrictions)) return;
+    if (!(await this.hasPermission(data.roomId, info.userId, 'MUTE'))) return;
+    if (!(await this.chatService.hasRoomParticipant(data.roomId, data.targetUserId))) return;
+    if (!(await this.chatService.canModerateTarget(data.roomId, info.userId, data.targetUserId))) {
+      client.emit('RoomError', { message: 'لا يمكنك إيقاف مالك الغرفة أو من هو أعلى منك رتبة' });
+      return;
+    }
+    const restrictions = [...new Set(data.restrictions.filter((type) => typeof type === 'string' && allowedTypes.has(type)))];
+    const saved = await this.chatService.updateRoomRestrictions(data.roomId, info.userId, data.targetUserId, restrictions, info.displayName);
+    const micState = await this.chatService.getMicParticipant(data.roomId, data.targetUserId);
+    if (saved.includes('MIC') && micState?.hasMic) {
+      await this.micQueue.revokeMic(this.server, data.roomId, data.targetUserId, info.displayName);
+    }
+    const state = await this.chatService.getMicParticipant(data.roomId, data.targetUserId);
+    const canPublish = Boolean(state?.hasMic && !state.isMuted && !saved.includes('MIC') && (!state.micExpiresAt || state.micExpiresAt > new Date()));
+    await this.voiceService.setPermissions(data.roomId, data.targetUserId, canPublish, !saved.includes('LISTEN'));
+    this.server.to(data.roomId).emit('ParticipantRestrictionsUpdated', {
+      userId: data.targetUserId,
+      restrictions: saved,
+      byName: info.displayName,
+    });
+  }
+
+  @SubscribeMessage('WarnUser')
+  async handleWarnUser(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { roomId: string; targetUserId: string; message: string },
+  ) {
+    const info = this.clients.get(client.id);
+    const message = typeof data?.message === 'string' ? data.message.trim().slice(0, 500) : '';
+    if (!info || typeof data?.targetUserId !== 'string' || !data.targetUserId || !message) return;
+    if (!(await this.hasPermission(data.roomId, info.userId, 'MUTE'))) return;
+    if (!(await this.chatService.hasRoomParticipant(data.roomId, data.targetUserId))) return;
+    if (!(await this.chatService.canModerateTarget(data.roomId, info.userId, data.targetUserId))) {
+      client.emit('RoomError', { message: 'لا يمكنك تحذير مالك الغرفة أو من هو أعلى منك رتبة' });
+      return;
+    }
+    await this.chatService.logRoomWarning(data.roomId, info.userId, data.targetUserId, message, info.displayName);
+    for (const sid of this.userSockets.get(data.targetUserId) || []) {
+      if (this.clients.get(sid)?.roomId === data.roomId) {
+        this.server.to(sid).emit('ModerationWarning', { roomId: data.roomId, message, byName: info.displayName });
+      }
+    }
   }
 
   @SubscribeMessage('Kick')
   async handleKick(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; targetUserId: string }) {
     const info = this.clients.get(client.id);
+    if (typeof data.targetUserId !== 'string' || !data.targetUserId) return;
     if (!info || !(await this.hasPermission(data.roomId, info.userId, 'KICK'))) return;
+    if (!(await this.chatService.hasRoomParticipant(data.roomId, data.targetUserId))) return;
     if (!(await this.chatService.canModerateTarget(data.roomId, info.userId, data.targetUserId))) {
       client.emit('RoomError', { message: 'لا يمكنك طرد مالك الغرفة أو من هو أعلى منك رتبة' });
       return;
     }
+    await this.voiceService.removeParticipant(data.roomId, data.targetUserId);
+    this.micQueue.clearMicTimer(data.roomId, data.targetUserId);
     await this.chatService.kickUser(data.roomId, info.userId, data.targetUserId, info.ip, info.displayName);
     this.server.to(data.roomId).emit('ParticipantKicked', { userId: data.targetUserId, byName: info.displayName });
     const targetSockets = this.userSockets.get(data.targetUserId);
     if (targetSockets) {
       for (const sid of targetSockets) {
         const cInfo = this.clients.get(sid);
-        if (cInfo && cInfo.roomId === data.roomId) cInfo.roomId = undefined;
+        if (!cInfo || cInfo.roomId !== data.roomId) continue;
+        cInfo.roomId = undefined;
         const s = this.server.sockets.sockets.get(sid);
         if (s) {
           s.leave(data.roomId);
@@ -445,24 +605,31 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
         }
       }
     }
+    await this.micQueue.broadcastQueue(this.server, data.roomId);
   }
 
   @SubscribeMessage('Ban')
-  async handleBan(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; targetUserId: string; reason?: string }) {
+  async handleBan(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; targetUserId: string; reason?: string; durationMinutes?: number }) {
     const info = this.clients.get(client.id);
+    if (typeof data.targetUserId !== 'string' || !data.targetUserId) return;
     if (!info || !(await this.hasPermission(data.roomId, info.userId, 'BAN'))) return;
+    if (!(await this.chatService.hasRoomParticipant(data.roomId, data.targetUserId))) return;
     if (!(await this.chatService.canModerateTarget(data.roomId, info.userId, data.targetUserId))) {
       client.emit('RoomError', { message: 'لا يمكنك حظر مالك الغرفة أو من هو أعلى منك رتبة' });
       return;
     }
     const targetNet = this.findTargetNetworkInfo(data.roomId, data.targetUserId);
-    await this.chatService.banUser(data.roomId, info.userId, data.targetUserId, data.reason, info.ip, info.displayName, targetNet.ip, targetNet.deviceId);
+    await this.voiceService.removeParticipant(data.roomId, data.targetUserId);
+    this.micQueue.clearMicTimer(data.roomId, data.targetUserId);
+    const durationMinutes = Number.isFinite(data.durationMinutes) ? Math.max(0, Math.min(10080, Math.floor(data.durationMinutes!))) : 0;
+    await this.chatService.banUser(data.roomId, info.userId, data.targetUserId, data.reason, info.ip, info.displayName, targetNet.ip, targetNet.deviceId, durationMinutes);
     this.server.to(data.roomId).emit('ParticipantBanned', { userId: data.targetUserId, reason: data.reason, byName: info.displayName });
     const targetSockets = this.userSockets.get(data.targetUserId);
     if (targetSockets) {
       for (const sid of targetSockets) {
         const cInfo = this.clients.get(sid);
-        if (cInfo && cInfo.roomId === data.roomId) cInfo.roomId = undefined;
+        if (!cInfo || cInfo.roomId !== data.roomId) continue;
+        cInfo.roomId = undefined;
         const s = this.server.sockets.sockets.get(sid);
         if (s) {
           s.leave(data.roomId);
@@ -470,6 +637,7 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
         }
       }
     }
+    await this.micQueue.broadcastQueue(this.server, data.roomId);
   }
 
   @SubscribeMessage('LockRoom')
@@ -492,7 +660,6 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   async handleClearChat(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string }) {
     const info = this.clients.get(client.id);
     if (!info || !(await this.hasPermission(data.roomId, info.userId, 'CLEAR_CHAT'))) return;
-    await this.chatService.clearChat(data.roomId);
     this.server.to(data.roomId).emit('ChatCleared', { roomId: data.roomId, byName: info.displayName });
   }
 
@@ -500,7 +667,6 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   async handleDeleteMessage(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; messageId: string }) {
     const info = this.clients.get(client.id);
     if (!info || !(await this.hasPermission(data.roomId, info.userId, 'DELETE_MESSAGE'))) return;
-    await this.chatService.deleteMessage(data.roomId, data.messageId);
     this.server.to(data.roomId).emit('MessageDeleted', { messageId: data.messageId });
   }
 
@@ -510,7 +676,9 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     @MessageBody() data: { roomId: string; targetUserId: string; rank: string; password?: string; permissions?: string[] | null },
   ) {
     const info = this.clients.get(client.id);
+    if (typeof data.targetUserId !== 'string' || !data.targetUserId || typeof data.rank !== 'string' || !data.rank) return;
     if (!info || !(await this.hasPermission(data.roomId, info.userId, 'GRANT_RANK'))) return;
+    if (!(await this.chatService.hasRoomParticipant(data.roomId, data.targetUserId))) return;
     if (['ROOT', 'OWNER'].includes(data.rank)) {
       client.emit('RoomError', { message: 'رتبة الروت تُمنح من إدارة الشات فقط' });
       return;
@@ -545,24 +713,36 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   async handleStartVote(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; question: string; options: string[] }) {
     const info = this.clients.get(client.id);
     if (!info || !(await this.hasPermission(data.roomId, info.userId, 'VOTE_CONTROL'))) return;
-    const vote = await this.chatService.createVote(data.roomId, data.question, data.options);
-    this.server.to(data.roomId).emit('VoteStarted', vote);
+    try {
+      const vote = await this.chatService.createVote(data.roomId, data.question, data.options);
+      this.server.to(data.roomId).emit('VoteStarted', vote);
+    } catch (err: any) {
+      client.emit('RoomError', { message: err.message || 'تعذر بدء التصويت' });
+    }
   }
 
   @SubscribeMessage('CastVote')
   async handleCastVote(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; voteId: string; choice: number }) {
     const info = this.clients.get(client.id);
     if (!info) return;
-    const vote = await this.chatService.castVote(data.voteId, info.userId, data.choice);
-    this.server.to(data.roomId).emit('VoteUpdated', vote);
+    try {
+      const vote = await this.chatService.castVote(data.roomId, data.voteId, info.userId, data.choice);
+      this.server.to(data.roomId).emit('VoteUpdated', vote);
+    } catch (err: any) {
+      client.emit('RoomError', { message: err.message || 'تعذر تسجيل التصويت' });
+    }
   }
 
   @SubscribeMessage('CancelVote')
   async handleCancelVote(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; voteId: string }) {
     const info = this.clients.get(client.id);
     if (!info || !(await this.hasPermission(data.roomId, info.userId, 'VOTE_CONTROL'))) return;
-    await this.chatService.cancelVote(data.voteId);
-    this.server.to(data.roomId).emit('VoteCancelled', { voteId: data.voteId });
+    try {
+      await this.chatService.cancelVote(data.roomId, data.voteId);
+      this.server.to(data.roomId).emit('VoteCancelled', { voteId: data.voteId });
+    } catch (err: any) {
+      client.emit('RoomError', { message: err.message || 'تعذر إلغاء التصويت' });
+    }
   }
 
   @SubscribeMessage('Broadcast')
@@ -585,6 +765,10 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     if (!info) return;
     if (info.username.startsWith('guest_')) {
       client.emit('RoomError', { message: 'سجّل أو امتلك حساباً للإرسال' });
+      return;
+    }
+    if (!Array.from(this.userSockets.get(data.receiverId) || []).some((sid) => this.clients.get(sid)?.roomId === data.roomId)) {
+      client.emit('RoomError', { message: 'يجب أن يكون مستلم الهدية داخل الغرفة' });
       return;
     }
     try {
@@ -656,14 +840,14 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   @SubscribeMessage('SetStatus')
   handleSetStatus(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; status: string }) {
     const info = this.clients.get(client.id);
-    if (!info) return;
+    if (!info || !['online', 'busy', 'away', 'on_phone'].includes(data.status)) return;
     this.server.to(data.roomId).emit('ParticipantStatusUpdated', { userId: info.userId, status: data.status });
   }
 
   @SubscribeMessage('SetPmPrivacy')
   handleSetPmPrivacy(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; pmPrivacy: 'EVERYONE' | 'MEMBERS_AND_MODS' | 'NONE' }) {
     const info = this.clients.get(client.id);
-    if (!info) return;
+    if (!info || !['EVERYONE', 'MEMBERS_AND_MODS', 'NONE'].includes(data.pmPrivacy)) return;
     this.pmPrivacy.set(info.userId, data.pmPrivacy);
     this.server.to(data.roomId).emit('ParticipantPmPrivacyUpdated', { userId: info.userId, pmPrivacy: data.pmPrivacy });
   }

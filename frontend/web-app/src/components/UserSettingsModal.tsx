@@ -3,8 +3,6 @@ import { ArrowRight } from 'lucide-react';
 
 export interface UserChatSettings {
   pmPrivacy: 'NONE' | 'MEMBERS_AND_MODS' | 'EVERYONE';
-  phoneModeDuringCall: boolean;
-  dropMicOnPhoneCall: boolean;
   muteSoundAlerts: boolean;
   muteSoundWhileTalking: boolean;
   muteMentionAlerts: boolean;
@@ -17,8 +15,6 @@ export interface UserChatSettings {
 
 export const DEFAULT_USER_SETTINGS: UserChatSettings = {
   pmPrivacy: 'EVERYONE',
-  phoneModeDuringCall: false,
-  dropMicOnPhoneCall: false,
   muteSoundAlerts: false,
   muteSoundWhileTalking: false,
   muteMentionAlerts: false,
@@ -34,7 +30,11 @@ const STORAGE_KEY = 'seechat:userSettings';
 export function loadUserSettings(): UserChatSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? { ...DEFAULT_USER_SETTINGS, ...JSON.parse(raw) } : DEFAULT_USER_SETTINGS;
+    if (!raw) return DEFAULT_USER_SETTINGS;
+    const saved = JSON.parse(raw);
+    return Object.fromEntries(
+      Object.entries(DEFAULT_USER_SETTINGS).map(([key, fallback]) => [key, saved?.[key] ?? fallback]),
+    ) as UserChatSettings;
   } catch {
     return DEFAULT_USER_SETTINGS;
   }
@@ -99,14 +99,6 @@ export function UserSettingsModal({
               <RadioRow selected={form.pmPrivacy === 'NONE'} onSelect={() => setForm({ ...form, pmPrivacy: 'NONE' })} label="رفض جميع الرسائل الخاصة" />
               <RadioRow selected={form.pmPrivacy === 'MEMBERS_AND_MODS'} onSelect={() => setForm({ ...form, pmPrivacy: 'MEMBERS_AND_MODS' })} label="قبول فقط من الأعضاء والمشرفين" />
               <RadioRow selected={form.pmPrivacy === 'EVERYONE'} onSelect={() => setForm({ ...form, pmPrivacy: 'EVERYONE' })} label="قبول الرسائل الخاصة من الجميع" />
-            </div>
-          </div>
-
-          <div>
-            <h3 className="text-right text-xs font-bold text-slate-300 mb-1.5 px-1">عام</h3>
-            <div className="bg-[#1b1d1f] rounded-xl border border-slate-800 overflow-hidden">
-              <Toggle checked={form.phoneModeDuringCall} onChange={(v) => setForm({ ...form, phoneModeDuringCall: v })} label="تحويل الحالة لهاتف أثناء المكالمات الهاتفية" />
-              <Toggle checked={form.dropMicOnPhoneCall} onChange={(v) => setForm({ ...form, dropMicOnPhoneCall: v })} label="عند وجود مكالمة هاتفية اسحب مني المايك" />
             </div>
           </div>
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { io, Socket } from 'socket.io-client';
-import { Room as LiveKitRoom, RoomEvent, createLocalAudioTrack, type LocalAudioTrack } from 'livekit-client';
+import { AudioPresets, Room as LiveKitRoom, RoomEvent, createLocalAudioTrack, type LocalAudioTrack } from 'livekit-client';
 import { api, API_BASE, WS_URL, getDeviceId } from '../api/client';
 import { DEFAULT_RANK_PERMISSIONS } from '../data/permissions';
 import { useAuth } from '../context/AuthContext';
@@ -25,7 +25,6 @@ import { UserSettingsModal, loadUserSettings, type UserChatSettings } from '../c
 import GiftPickerModal from '../components/GiftPickerModal';
 import GiftComboStack from '../components/gifts/GiftComboStack';
 import GiftStageOverlay from '../components/gifts/GiftStageOverlay';
-import { GiftAnimatedIcon } from '../components/gifts/GiftAnimatedIcon';
 import { FriendsModal } from '../components/FriendsModal';
 import { SmartReportModal, type SmartReportTarget } from '../components/SmartReportModal';
 import { alerts } from '../utils/soundAlerts';
@@ -35,6 +34,37 @@ import { RoomParticipantsSidebar } from '../components/room/RoomParticipantsSide
 import { RoomChatMessages } from '../components/room/RoomChatMessages';
 import { MemberContextMenu } from '../components/room/MemberContextMenu';
 import { BroadcastModal, CoinTransferModal, RankModal, VoteModal } from '../components/room/RoomModals';
+import { setSpeakerphoneRoute } from '../native/SeeAudio';
+import { Capacitor } from '@capacitor/core';
+
+const COMPOSER_SETTINGS_KEY = 'seechat:composerSettings';
+const AUDIO_OUTPUT_DEVICE_KEY = 'seechat:audioOutputDevice';
+const DEFAULT_COMPOSER_SETTINGS = {
+  textColor: '#000000',
+  fontSize: 14,
+  isBold: false,
+  isItalic: false,
+  isUnderline: false,
+};
+type ComposerSettings = typeof DEFAULT_COMPOSER_SETTINGS;
+
+function loadComposerSettings(): ComposerSettings {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COMPOSER_SETTINGS_KEY) || '{}');
+    const allowedSizes = [12, 14, 16, 18, 20, 22];
+    return {
+      textColor: typeof saved.textColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(saved.textColor)
+        ? saved.textColor
+        : DEFAULT_COMPOSER_SETTINGS.textColor,
+      fontSize: allowedSizes.includes(saved.fontSize) ? saved.fontSize : DEFAULT_COMPOSER_SETTINGS.fontSize,
+      isBold: typeof saved.isBold === 'boolean' ? saved.isBold : DEFAULT_COMPOSER_SETTINGS.isBold,
+      isItalic: typeof saved.isItalic === 'boolean' ? saved.isItalic : DEFAULT_COMPOSER_SETTINGS.isItalic,
+      isUnderline: typeof saved.isUnderline === 'boolean' ? saved.isUnderline : DEFAULT_COMPOSER_SETTINGS.isUnderline,
+    };
+  } catch {
+    return DEFAULT_COMPOSER_SETTINGS;
+  }
+}
 
 export default function RoomPage() {
   const { id: roomId } = useParams<{ id: string }>();
@@ -50,16 +80,15 @@ export default function RoomPage() {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [messages, setMessages] = useState<any[]>([]);
   const [text, setText] = useState('');
-  const [textColor, setTextColor] = useState('#000000');
-  const [fontSize, setFontSize] = useState(14);
-  const [isBold, setIsBold] = useState(false);
-  const [isItalic, setIsItalic] = useState(false);
-  const [isUnderline, setIsUnderline] = useState(false);
+  const [composerSettings, setComposerSettings] = useState<ComposerSettings>(loadComposerSettings);
+  const { textColor, fontSize, isBold, isItalic, isUnderline } = composerSettings;
   const [showSmileys, setShowSmileys] = useState(false);
   const [paused, setPaused] = useState(false);
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
   const [myStatus, setMyStatus] = useState<'online' | 'busy' | 'away' | 'on_phone'>('online');
   const [error, setError] = useState('');
+  const [roomNotice, setRoomNotice] = useState<{ title: string; message: string } | null>(null);
+  const [privateWarning, setPrivateWarning] = useState<{ message: string; byName?: string } | null>(null);
   const [panelWidth, setPanelWidth] = useState(292);
   const [mobileMembersOpen, setMobileMembersOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -67,6 +96,8 @@ export default function RoomPage() {
   const [voiceConnected, setVoiceConnected] = useState(false);
   const [micEnabled, setMicEnabled] = useState(false);
   const [speakerMuted, setSpeakerMuted] = useState(false);
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
+  const [audioRouteWarning, setAudioRouteWarning] = useState('');
   const [handRaised, setHandRaised] = useState(false);
   const lkRoomRef = useRef<LiveKitRoom | null>(null);
 
@@ -74,7 +105,6 @@ export default function RoomPage() {
   const [giftModalOpen, setGiftModalOpen] = useState(false);
   const [giftReceiver, setGiftReceiver] = useState<{ id: string; name: string } | null>(null);
   const [balance, setBalance] = useState(0);
-  const [giftOverlay, setGiftOverlay] = useState<{ icon: string; lottieUrl?: string | null; from: string; to: string } | null>(null);
   const [lastGift, setLastGift] = useState<any>(null);
   const [transferTarget, setTransferTarget] = useState<{ id: string; name: string } | null>(null);
 
@@ -96,6 +126,9 @@ export default function RoomPage() {
   const [pendingReportsCount, setPendingReportsCount] = useState(0);
 
   const localAudioTrackRef = useRef<LocalAudioTrack | null>(null);
+  const remoteAudioElementsRef = useRef<Set<HTMLAudioElement>>(new Set());
+  const speakerMutedRef = useRef(speakerMuted);
+  const voiceConnectedRef = useRef(voiceConnected);
   const ambientAudioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -129,6 +162,26 @@ export default function RoomPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const userSettingsRef = useRef<UserChatSettings>(userSettings);
   const micEnabledRef = useRef(micEnabled);
+  const typingTimerRef = useRef<number | null>(null);
+  const typingActiveRef = useRef(false);
+
+  const updateTyping = (isTyping: boolean) => {
+    const socket = socketRef.current;
+    if (typingTimerRef.current !== null) window.clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = null;
+    if (isTyping) {
+      if (!typingActiveRef.current) socket?.emit('SetTyping', { roomId, isTyping: true });
+      typingActiveRef.current = true;
+      typingTimerRef.current = window.setTimeout(() => {
+        socketRef.current?.emit('SetTyping', { roomId, isTyping: false });
+        typingActiveRef.current = false;
+        typingTimerRef.current = null;
+      }, 1800);
+    } else {
+      if (typingActiveRef.current) socket?.emit('SetTyping', { roomId, isTyping: false });
+      typingActiveRef.current = false;
+    }
+  };
 
   useEffect(() => {
     participantsRef.current = participants;
@@ -140,8 +193,23 @@ export default function RoomPage() {
   }, [userSettings]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(COMPOSER_SETTINGS_KEY, JSON.stringify(composerSettings));
+    } catch {}
+  }, [composerSettings]);
+
+  useEffect(() => {
     micEnabledRef.current = micEnabled;
   }, [micEnabled]);
+
+  useEffect(() => {
+    speakerMutedRef.current = speakerMuted;
+    for (const element of remoteAudioElementsRef.current) element.muted = speakerMuted;
+  }, [speakerMuted]);
+
+  useEffect(() => {
+    voiceConnectedRef.current = voiceConnected;
+  }, [voiceConnected]);
 
   useEffect(() => {
     const iv = setInterval(() => setNowTick(Date.now()), 1000);
@@ -187,6 +255,7 @@ export default function RoomPage() {
   }, [pttMode, voiceConnected, micEnabled]);
 
   const myParticipant = participants.find((p) => p.userId === user?.id);
+  const myRestrictions = new Set<string>(Array.isArray(myParticipant?.restrictions) ? myParticipant.restrictions : []);
   const myRank = myParticipant?.rank || 'GUEST';
   const myPower = RANK_INFO[myRank]?.power ?? 0;
   const myPermissions: string[] = Array.isArray(myParticipant?.permissions)
@@ -249,8 +318,11 @@ export default function RoomPage() {
     socket.on('connect', () => {
       setReconnecting(false);
       socket.emit('JoinRoom', { roomId, password: roomPassword });
-      socket.emit('SetPmPrivacy', { roomId, pmPrivacy: userSettings.pmPrivacy });
     });
+
+    const heartbeatTimer = window.setInterval(() => {
+      if (socket.connected) socket.emit('RoomHeartbeat', { roomId });
+    }, 30000);
 
     socket.on('disconnect', () => {
       setReconnecting(true);
@@ -260,8 +332,10 @@ export default function RoomPage() {
     socket.on('Error', (p: { message: string }) => alert(p.message));
 
     socket.on('RoomJoined', ({ participant }: any) => {
+      socket.emit('SetPmPrivacy', { roomId, pmPrivacy: userSettingsRef.current.pmPrivacy });
       setParticipants((prev) => (prev.some((x) => x.userId === participant.userId) ? prev.map((x) => (x.userId === participant.userId ? participant : x)) : [...prev, participant]));
       setJoining(false);
+      api.get(`/rooms/${roomId}/participants`).then(({ data }) => setParticipants(data)).catch(() => {});
     });
 
     const canPlaySound = (kind: 'join' | 'leave' | 'mention' | 'pm' | 'gift') => {
@@ -372,7 +446,11 @@ export default function RoomPage() {
       pushSystemEvent('gifted' as any, `${senderName} منح ${receiverName} ${amount} عملة 🪙`);
     });
 
-    socket.on('MicsCleared', () => setParticipants((prev) => prev.map((p) => ({ ...p, hasMic: false }))));
+    socket.on('MicsCleared', () => {
+      setParticipants((prev) => prev.map((p) => ({ ...p, hasMic: false, micExpiresAt: null })));
+      if (localAudioTrackRef.current) localAudioTrackRef.current.mute().catch(() => {});
+      setMicEnabled(false);
+    });
     socket.on('ParticipantMuted', ({ userId, isMuted, byName }: any) => {
       const target = participantsRef.current.find((p) => p.userId === userId);
       const name = target?.user?.displayName || target?.user?.username;
@@ -382,15 +460,12 @@ export default function RoomPage() {
 
     socket.on('Kicked', ({ byName }: any = {}) => {
       socket.disconnect();
-      alert(`لقد تم طردك من الغرفة${byName ? ' بواسطة ' + byName : ''}`);
-      navigate('/', { replace: true });
+      setRoomNotice({ title: 'تم طردك من الغرفة', message: byName ? `بواسطة ${byName}. يمكنك العودة إلى قائمة الغرف.` : 'يمكنك العودة إلى قائمة الغرف.' });
     });
 
     socket.on('ParticipantKicked', ({ userId, byName }: any) => {
       if (userId === user?.id) {
-        socket.disconnect();
-        alert(`لقد تم طردك من الغرفة${byName ? ' بواسطة ' + byName : ''}`);
-        navigate('/', { replace: true });
+        // The target receives a dedicated Kicked event with the explanatory modal.
       } else {
         const target = participantsRef.current.find((p) => p.userId === userId);
         const name = target?.user?.displayName || target?.user?.username;
@@ -402,14 +477,24 @@ export default function RoomPage() {
     socket.on('ParticipantBanned', ({ userId, reason, byName }: any) => {
       if (userId === user?.id) {
         socket.disconnect();
-        alert(`لقد تم حظرك من الغرفة${reason ? ': ' + reason : ''}`);
-        navigate('/', { replace: true });
+        setRoomNotice({ title: 'تم حظرك من الغرفة', message: reason || 'لا يمكنك دخول هذه الغرفة حتى ينتهي الحظر.' });
       } else {
         const target = participantsRef.current.find((p) => p.userId === userId);
         const name = target?.user?.displayName || target?.user?.username;
         setParticipants((prev) => prev.filter((p) => p.userId !== userId));
         if (name) pushSystemEvent('banned', name, byName || 'الإدارة');
       }
+    });
+
+    socket.on('ParticipantRestrictionsUpdated', ({ userId, restrictions }: any) => {
+      setParticipants((prev) => prev.map((p) => (p.userId === userId ? { ...p, restrictions: restrictions || [] } : p)));
+      if (userId === user?.id && Array.isArray(restrictions) && restrictions.includes('MIC')) {
+        localAudioTrackRef.current?.mute().catch(() => {});
+        setMicEnabled(false);
+      }
+    });
+    socket.on('ModerationWarning', ({ message, byName }: { message: string; byName?: string }) => {
+      setPrivateWarning({ message, byName });
     });
 
     socket.on('RankUpdated', ({ userId, rank, permissions }: any) =>
@@ -435,8 +520,6 @@ export default function RoomPage() {
       pushSystemEvent('gifted' as any, `${byName} → ${toName}: ${giftName} x${quantity}${note ? ' (' + note + ')' : ''}`);
       if (userSettingsRef.current.giftEffectsEnabled) {
         alerts.gift();
-        setGiftOverlay({ icon: payload?.gift?.icon || '🎁', lottieUrl: payload?.gift?.lottieUrl || null, from: byName, to: toName });
-        setTimeout(() => setGiftOverlay(null), 3000);
         setLastGift(payload);
       }
     });
@@ -453,6 +536,23 @@ export default function RoomPage() {
       if (byName) pushSystemEvent('settingsUpdated', byName);
     });
 
+    const reconnectIfDisconnected = () => {
+      if (voiceConnectedRef.current) {
+        setSpeakerphoneRoute(true)
+          .then(() => setAudioRouteWarning(''))
+          .catch(() => setAudioRouteWarning('تعذر إعادة توجيه الصوت إلى مكبر الهاتف'));
+      }
+      if (socket.connected) return;
+      setReconnecting(true);
+      socket.connect();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') reconnectIfDisconnected();
+    };
+    window.addEventListener('online', reconnectIfDisconnected);
+    window.addEventListener('pageshow', reconnectIfDisconnected);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     const handleBeforeUnload = () => {
       try { socket.emit('LeaveRoom', { roomId }) } catch {}
     }
@@ -460,9 +560,19 @@ export default function RoomPage() {
 
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload)
+      window.clearInterval(heartbeatTimer);
+      updateTyping(false);
+      window.removeEventListener('online', reconnectIfDisconnected);
+      window.removeEventListener('pageshow', reconnectIfDisconnected);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       socket.emit('LeaveRoom', { roomId });
       socket.disconnect();
       if (lkRoomRef.current) lkRoomRef.current.disconnect();
+      localAudioTrackRef.current?.stop();
+      localAudioTrackRef.current = null;
+      for (const element of remoteAudioElementsRef.current) element.remove();
+      remoteAudioElementsRef.current.clear();
+      setSpeakerphoneRoute(false).catch(() => {});
     };
   }, [roomId, token]);
 
@@ -473,8 +583,32 @@ export default function RoomPage() {
     return true;
   };
 
+  const requestMicGrant = () => new Promise<void>((resolve, reject) => {
+    const socket = socketRef.current;
+    if (!socket) return reject(new Error('اتصال الغرفة غير جاهز'));
+    const requestId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const timer = window.setTimeout(() => {
+      socket.off('MicGrantResult', onResult);
+      reject(new Error('لم يصل رد الغرفة على طلب المايك. حاول مرة أخرى.'));
+    }, 10000);
+    const onResult = (result: { requestId: string; ok: boolean; message?: string }) => {
+      if (result.requestId !== requestId) return;
+      window.clearTimeout(timer);
+      socket.off('MicGrantResult', onResult);
+      if (result.ok) resolve();
+      else reject(new Error(result.message || 'لم تتم الموافقة على المايك'));
+    };
+    socket.on('MicGrantResult', onResult);
+    socket.emit('GrantMic', { roomId, requestId });
+  });
+
   const toggleTalk = async () => {
-    if (!canUseRoomPermission(room?.whoCanSpeak)) {
+    const micRestricted = myRestrictions.has('MIC');
+    if (micRestricted && voiceConnected) {
+      alert('يمكنك سماع الغرفة، لكن تم إيقاف التحدث بالمايك عنك.');
+      return;
+    }
+    if (!micRestricted && !canUseRoomPermission(room?.whoCanSpeak) && !myParticipant?.hasMic) {
       alert('التحدث بالمايك مقيد في إعدادات هذه الغرفة');
       return;
     }
@@ -483,39 +617,123 @@ export default function RoomPage() {
       return;
     }
     if (!voiceConnected) {
+      let pendingRoom: LiveKitRoom | null = null;
+      let pendingAudioTrack: LocalAudioTrack | null = null;
+      let requestedMic = false;
       try {
+        let audioTrack: LocalAudioTrack | null = null;
+        if (!micRestricted) {
+          audioTrack = await createLocalAudioTrack({
+            echoCancellation: true,
+            noiseSuppression: false,
+            autoGainControl: true,
+          });
+          pendingAudioTrack = audioTrack;
+          if (!myParticipant?.hasMic) {
+            requestedMic = true;
+            await requestMicGrant();
+          }
+        }
         const { data } = await api.get(`/rooms/${roomId}/voice/token`);
         const lkRoom = new LiveKitRoom();
+        pendingRoom = lkRoom;
         lkRoom.on(RoomEvent.TrackSubscribed, (track) => {
           if (track.kind === 'audio') {
-            const el = track.attach();
-            el.muted = speakerMuted;
+            const el = track.attach() as HTMLAudioElement;
+            el.autoplay = true;
+            el.volume = 1;
+            el.muted = speakerMutedRef.current;
+            const savedOutputDevice = localStorage.getItem(AUDIO_OUTPUT_DEVICE_KEY);
+            const setSinkId = (el as HTMLAudioElement & { setSinkId?: (deviceId: string) => Promise<void> }).setSinkId;
+            if (savedOutputDevice && setSinkId) setSinkId.call(el, savedOutputDevice).catch(() => {});
             document.body.appendChild(el);
+            remoteAudioElementsRef.current.add(el);
+            el.play().then(() => setAudioPlaybackBlocked(false)).catch(() => setAudioPlaybackBlocked(true));
           }
+        });
+        lkRoom.on(RoomEvent.TrackUnsubscribed, (track) => {
+          if (track.kind !== 'audio') return;
+          for (const element of track.detach()) {
+            element.remove();
+            remoteAudioElementsRef.current.delete(element as HTMLAudioElement);
+          }
+        });
+        lkRoom.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+          setAudioPlaybackBlocked(!lkRoom.canPlaybackAudio);
+        });
+        lkRoom.on(RoomEvent.Disconnected, () => {
+          setVoiceConnected(false);
+          setMicEnabled(false);
+          setAudioPlaybackBlocked(false);
+          setAudioRouteWarning('');
+          localAudioTrackRef.current?.stop();
+          localAudioTrackRef.current = null;
+          lkRoomRef.current = null;
+          for (const element of remoteAudioElementsRef.current) element.remove();
+          remoteAudioElementsRef.current.clear();
+          setSpeakerphoneRoute(false).catch(() => {});
         });
         lkRoom.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
           setActiveSpeakerIds(new Set(speakers.map((s) => s.identity)));
         });
         await lkRoom.connect(data.url, data.token);
-        const audioTrack = await createLocalAudioTrack({
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        });
-        await lkRoom.localParticipant.publishTrack(audioTrack);
-        if (pttMode) await audioTrack.mute();
+        try {
+          await setSpeakerphoneRoute(true);
+          setAudioRouteWarning('');
+        } catch {
+          if (Capacitor.getPlatform() === 'android') setAudioRouteWarning('تعذر تشغيل مكبر الهاتف؛ تحقق من إخراج الصوت في الجهاز');
+        }
+        if (audioTrack) {
+          await lkRoom.localParticipant.publishTrack(audioTrack, {
+            audioPreset: AudioPresets.musicHighQualityStereo,
+            forceStereo: true,
+            dtx: false,
+          });
+        }
+        try {
+          await setSpeakerphoneRoute(true);
+          setAudioRouteWarning('');
+        } catch {
+          if (Capacitor.getPlatform() === 'android') setAudioRouteWarning('تعذر تشغيل مكبر الهاتف؛ تحقق من إخراج الصوت في الجهاز');
+        }
+        if (audioTrack && pttMode) await audioTrack.mute();
         localAudioTrackRef.current = audioTrack;
+        pendingAudioTrack = null;
         lkRoomRef.current = lkRoom;
+        pendingRoom = null;
         setVoiceConnected(true);
-        setMicEnabled(true);
-        socketRef.current?.emit('GrantMic', { roomId });
-      } catch {
-        alert('تعذر الاتصال بخادم الصوت');
+        setMicEnabled(Boolean(audioTrack));
+      } catch (error: any) {
+        pendingAudioTrack?.stop();
+        pendingRoom?.disconnect();
+        setSpeakerphoneRoute(false).catch(() => {});
+        if (requestedMic) socketRef.current?.emit('RevokeMic', { roomId });
+        if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error?.name)) {
+          alert('اسمح باستخدام الميكروفون من نافذة الصلاحيات. لو كنت رفضت قبل كده، فعّله من إعدادات الموقع أو التطبيق ثم حاول مرة أخرى.');
+        } else if (error?.name === 'NotFoundError' || error?.name === 'DevicesNotFoundError') {
+          alert('لم يتم العثور على ميكروفون متاح في الجهاز');
+        } else if (error?.message?.includes('المايك') || error?.message?.includes('الغرفة')) {
+          alert(error.message);
+        } else {
+          alert('تعذر تشغيل الصوت. تحقق من اتصال الإنترنت وصلاحية الميكروفون ثم حاول مرة أخرى.');
+        }
       }
       return;
     }
     if (lkRoomRef.current) {
+      if (micRestricted) {
+        alert('تم إيقاف التحدث بالمايك عنك في هذه الغرفة.');
+        return;
+      }
       const next = !micEnabled;
+      if (next && !myParticipant?.hasMic) {
+        try {
+          await requestMicGrant();
+        } catch (error: any) {
+          alert(error?.message || 'لم تتم الموافقة على المايك');
+          return;
+        }
+      }
       if (localAudioTrackRef.current) {
         if (next && !pttMode) await localAudioTrackRef.current.unmute();
         else await localAudioTrackRef.current.mute();
@@ -523,11 +741,15 @@ export default function RoomPage() {
         await lkRoomRef.current.localParticipant.setMicrophoneEnabled(next);
       }
       setMicEnabled(next);
-      socketRef.current?.emit(next ? 'GrantMic' : 'RevokeMic', { roomId });
+      if (!next) socketRef.current?.emit('RevokeMic', { roomId });
     }
   };
 
   const toggleHand = () => {
+    if (myRestrictions.has('MIC')) {
+      alert('تم إيقاف التحدث بالمايك عنك في هذه الغرفة.');
+      return;
+    }
     const next = !handRaised;
     setHandRaised(next);
     socketRef.current?.emit(next ? 'RaiseHand' : 'LowerHand', { roomId });
@@ -535,34 +757,72 @@ export default function RoomPage() {
 
   const sendMessage = (e: React.FormEvent) => {
     e.preventDefault();
+    if (myRestrictions.has('CHAT')) {
+      alert('تم إيقاف الكتابة عنك في هذه الغرفة.');
+      return;
+    }
     if (myParticipant?.isMuted && activeTab === 'public') {
       alert('أنت مكتوم حالياً');
       return;
     }
     if (!text.trim() || !socketRef.current) return;
+    updateTyping(false);
     if (activeTab === 'public') {
       socketRef.current.emit('SendMessage', {
         roomId,
         text: text.trim(),
         style: { color: textColor, bold: isBold, italic: isItalic, underline: isUnderline, size: fontSize },
       });
-      socketRef.current.emit('SetTyping', { roomId, isTyping: false });
     } else {
-      socketRef.current.emit('SendPrivateMessage', { receiverId: activeTab, text: text.trim() });
+      socketRef.current.emit('SendPrivateMessage', {
+        roomId,
+        receiverId: activeTab,
+        text: text.trim(),
+        style: { color: textColor, bold: isBold, italic: isItalic, underline: isUnderline, size: fontSize },
+      });
     }
     setText('');
     setShowSmileys(false);
+  };
+
+  const selectBrowserAudioOutput = async () => {
+    const mediaDevices = navigator.mediaDevices as MediaDevices & {
+      selectAudioOutput?: (options?: { deviceId?: string }) => Promise<MediaDeviceInfo>;
+    };
+    if (!mediaDevices?.selectAudioOutput) {
+      alert('متصفحك لا يتيح اختيار مخرج الصوت من داخل الموقع. استخدم إعداد إخراج الصوت في الهاتف.');
+      return;
+    }
+    try {
+      const previousDeviceId = localStorage.getItem(AUDIO_OUTPUT_DEVICE_KEY) || undefined;
+      const output = await mediaDevices.selectAudioOutput(previousDeviceId ? { deviceId: previousDeviceId } : undefined);
+      localStorage.setItem(AUDIO_OUTPUT_DEVICE_KEY, output.deviceId);
+      await Promise.all(Array.from(remoteAudioElementsRef.current).map(async (element) => {
+        const setSinkId = (element as HTMLAudioElement & { setSinkId?: (deviceId: string) => Promise<void> }).setSinkId;
+        if (setSinkId) await setSinkId.call(element, output.deviceId);
+      }));
+    } catch {
+      alert('تعذر تغيير مخرج الصوت. راجع إذن اختيار السماعة في المتصفح.');
+    }
   };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (myRestrictions.has('CHAT')) {
+      alert('تم إيقاف الكتابة وإرسال الصور عنك في هذه الغرفة.');
+      return;
+    }
     const formData = new FormData();
     formData.append('file', file);
     try {
       const { data } = await api.post('/uploads/chat-image', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
-      socketRef.current?.emit('SendMessage', { roomId, text: '📷 صورة', imageId: data.imageId });
+      if (activeTab === 'public') {
+        socketRef.current?.emit('SendMessage', { roomId, text: '📷 صورة', imageId: data.imageId });
+      } else {
+        socketRef.current?.emit('SendPrivateMessage', { roomId, receiverId: activeTab, text: '📷 صورة', imageId: data.imageId });
+      }
     } catch {
       alert('فشل رفع الصورة');
     }
@@ -609,6 +869,27 @@ export default function RoomPage() {
             <div className="w-10 h-10 border-4 border-amber-400 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
             <div className="font-bold">جاري دخول الغرفة...</div>
           </div>
+        </div>
+      )}
+      {(audioPlaybackBlocked || audioRouteWarning) && voiceConnected && (
+        <div className="fixed top-12 left-0 right-0 z-[997] flex items-center justify-center gap-3 bg-sky-700 px-3 py-2 text-center text-xs font-bold text-white shadow">
+          <span>{audioRouteWarning || 'اضغط لتشغيل صوت الغرفة'}</span>
+          {audioPlaybackBlocked && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await lkRoomRef.current?.startAudio();
+                  setAudioPlaybackBlocked(false);
+                } catch {
+                  setAudioPlaybackBlocked(true);
+                }
+              }}
+              className="rounded bg-white px-3 py-1 text-sky-800"
+            >
+              تشغيل الصوت
+            </button>
+          )}
         </div>
       )}
     <div
@@ -740,6 +1021,7 @@ export default function RoomPage() {
           micQueue={micQueue}
           activeSpeakerIds={activeSpeakerIds}
           nowTick={nowTick}
+          micRestricted={myRestrictions.has('MIC')}
           pendingReportsCount={pendingReportsCount}
           hasPerm={hasPerm}
           onSelectUser={setSelectedUserId}
@@ -783,6 +1065,12 @@ export default function RoomPage() {
             <button type="button" onClick={() => setActiveTab('public')} className={`px-3 py-1 rounded-t border-b-2 font-bold ${activeTab === 'public' ? 'border-[#2596be] bg-white dark:bg-slate-900' : 'opacity-70'}`}>
               الدردشة العامة
             </button>
+            {voiceConnected && Capacitor.getPlatform() !== 'android' && typeof (navigator.mediaDevices as any)?.selectAudioOutput === 'function' && (
+              <button type="button" onClick={selectBrowserAudioOutput} className="px-2 py-1 rounded border text-[10px] font-bold flex items-center gap-1">
+                <Volume2 className="w-3.5 h-3.5" />
+                مخرج الصوت
+              </button>
+            )}
             {pmChats.map((c) => (
               <div
                 key={c.peerId}
@@ -847,19 +1135,19 @@ export default function RoomPage() {
           <div className="lg-msgbar p-1.5 space-y-1.5 relative">
             {showSmileys && <EmojiPicker onSelect={(code) => setText((prev) => prev + ` ${code} `)} onClose={() => setShowSmileys(false)} />}
             <div className="flex items-center gap-1.5 px-1 overflow-x-auto">
-              <button type="button" onClick={() => setIsBold((b) => !b)} className={`p-1 rounded ${isBold ? 'bg-[#2596be] text-white' : ''}`}><Bold className="w-3.5 h-3.5" /></button>
-              <button type="button" onClick={() => setIsItalic((i) => !i)} className={`p-1 rounded ${isItalic ? 'bg-[#2596be] text-white' : ''}`}><Italic className="w-3.5 h-3.5" /></button>
-              <button type="button" onClick={() => setIsUnderline((u) => !u)} className={`p-1 rounded ${isUnderline ? 'bg-[#2596be] text-white' : ''}`}><Underline className="w-3.5 h-3.5" /></button>
-              <select value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} className="bg-white dark:bg-slate-800 border rounded text-[11px] px-1">
+              <button type="button" onClick={() => setComposerSettings((prev) => ({ ...prev, isBold: !prev.isBold }))} className={`p-1 rounded ${isBold ? 'bg-[#2596be] text-white' : ''}`}><Bold className="w-3.5 h-3.5" /></button>
+              <button type="button" onClick={() => setComposerSettings((prev) => ({ ...prev, isItalic: !prev.isItalic }))} className={`p-1 rounded ${isItalic ? 'bg-[#2596be] text-white' : ''}`}><Italic className="w-3.5 h-3.5" /></button>
+              <button type="button" onClick={() => setComposerSettings((prev) => ({ ...prev, isUnderline: !prev.isUnderline }))} className={`p-1 rounded ${isUnderline ? 'bg-[#2596be] text-white' : ''}`}><Underline className="w-3.5 h-3.5" /></button>
+              <select value={fontSize} onChange={(e) => setComposerSettings((prev) => ({ ...prev, fontSize: Number(e.target.value) }))} className="bg-white dark:bg-slate-800 border rounded text-[11px] px-1">
                 {[12, 14, 16, 18, 20, 22].map((sz) => <option key={sz} value={sz}>{sz}px</option>)}
               </select>
-              <input type="color" value={textColor} onChange={(e) => setTextColor(e.target.value)} className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent" />
+              <input type="color" value={textColor} onChange={(e) => setComposerSettings((prev) => ({ ...prev, textColor: e.target.value }))} className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent" />
               {room?.smileysEnabled !== false && (
                 <button type="button" onClick={() => setShowSmileys((s) => !s)} className="p-1 rounded hover:bg-black/10"><Smile className="w-4 h-4" /></button>
               )}
               <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" className="hidden" />
               {(room?.allowPictures !== false || isMod) && (
-                <button type="button" onClick={() => fileInputRef.current?.click()} className="p-1 rounded hover:bg-black/10">
+                <button type="button" disabled={myRestrictions.has('CHAT')} onClick={() => fileInputRef.current?.click()} className="p-1 rounded hover:bg-black/10 disabled:opacity-40">
                   <img src="/assets/send-picture-BD6QXhNT.png" alt="صورة" className="w-4 h-4" />
                 </button>
               )}
@@ -873,18 +1161,28 @@ export default function RoomPage() {
               )}
             </div>
 
+            {myRestrictions.size > 0 && (
+              <div role="status" className="rounded bg-amber-500/10 px-2 py-1 text-center text-xs font-bold text-amber-700 dark:text-amber-300">
+                إيقاف في هذه الغرفة: {[
+                  myRestrictions.has('CHAT') && 'الكتابة والصور',
+                  myRestrictions.has('MIC') && 'التحدث بالمايك',
+                  myRestrictions.has('LISTEN') && 'سماع الصوت',
+                ].filter(Boolean).join('، ')}
+              </div>
+            )}
             <form onSubmit={sendMessage} className="flex items-center gap-1.5">
               <input
                 type="text"
                 value={text}
                 onChange={(e) => {
                   setText(e.target.value);
-                  if (activeTab === 'public') socketRef.current?.emit('SetTyping', { roomId, isTyping: e.target.value.length > 0 });
+                  if (activeTab === 'public') updateTyping(e.target.value.length > 0);
                 }}
                 placeholder={activeTab === 'public' ? 'اكتب رسالتك هنا...' : 'اكتب رسالة خاصة...'}
+                disabled={myRestrictions.has('CHAT')}
                 className="flex-1 bg-white dark:bg-slate-900 border border-slate-400 rounded px-3 py-1.5 text-sm text-black dark:text-white"
               />
-              <button type="submit" className="px-4 py-1.5 rounded bg-[#2596be] text-white text-xs font-bold flex items-center gap-1">
+              <button type="submit" disabled={myRestrictions.has('CHAT')} className="px-4 py-1.5 rounded bg-[#2596be] text-white text-xs font-bold flex items-center gap-1 disabled:opacity-40">
                 <img src="/assets/send-ktZL6SW6.png" alt="" className="w-4 h-4" />
                 <span>إرسال</span>
               </button>
@@ -966,15 +1264,6 @@ export default function RoomPage() {
             socketRef.current?.emit('SendGift', { roomId, receiverId: giftReceiver.id, giftId, quantity, note })
           }}
         />
-      )}
-
-      {giftOverlay && userSettings.giftEffectsEnabled && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none">
-          <GiftAnimatedIcon icon={giftOverlay.icon} lottieUrl={giftOverlay.lottieUrl} size={96} />
-          <div className="absolute bottom-1/3 text-center">
-            <div className="text-lg font-bold text-amber-600">{giftOverlay.from} → {giftOverlay.to}</div>
-          </div>
-        </div>
       )}
 
       {userSettings.giftEffectsEnabled && <GiftComboStack gift={lastGift} />}
@@ -1071,6 +1360,26 @@ export default function RoomPage() {
         }}
       />
     </div>
+    {roomNotice && (
+      <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-950/75 p-4" role="dialog" aria-modal="true" aria-labelledby="room-notice-title">
+        <section dir="rtl" className="w-full max-w-sm rounded-2xl border border-white/15 bg-white p-6 text-center shadow-2xl dark:bg-slate-900">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-rose-100 text-2xl dark:bg-rose-950">!</div>
+          <h2 id="room-notice-title" className="mb-2 text-xl font-black">{roomNotice.title}</h2>
+          <p className="mb-5 text-sm text-slate-600 dark:text-slate-300">{roomNotice.message}</p>
+          <button type="button" onClick={() => navigate('/', { replace: true })} className="w-full rounded-lg bg-[#2596be] px-4 py-2.5 font-bold text-white">العودة إلى قائمة الغرف</button>
+        </section>
+      </div>
+    )}
+    {privateWarning && (
+      <div className="fixed inset-0 z-[1090] flex items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-labelledby="private-warning-title">
+        <section dir="rtl" className="w-full max-w-sm rounded-2xl border border-amber-300/40 bg-white p-6 text-center shadow-2xl dark:bg-slate-900">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-2xl dark:bg-amber-950">⚠️</div>
+          <h2 id="private-warning-title" className="mb-2 text-xl font-black">تحذير خاص من {privateWarning.byName || 'إدارة الغرفة'}</h2>
+          <p className="mb-5 whitespace-pre-wrap text-sm text-slate-700 dark:text-slate-200">{privateWarning.message}</p>
+          <button type="button" onClick={() => setPrivateWarning(null)} className="w-full rounded-lg bg-amber-500 px-4 py-2.5 font-bold text-white">فهمت</button>
+        </section>
+      </div>
+    )}
   </>
   );
 }

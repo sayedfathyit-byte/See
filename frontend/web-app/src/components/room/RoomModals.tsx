@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DEFAULT_RANK_PERMISSIONS, PERMISSION_OPTIONS } from '../../data/permissions';
 import { RANK_INFO } from './roomConstants';
 
@@ -97,13 +97,23 @@ export function RankModal({
   onSave: (password?: string) => void;
 }) {
   const [rankPassword, setRankPassword] = useState('');
+  const targetUserId = target?.userId;
+  const isGuestAccount = Boolean(target?.user?.username?.startsWith('guest_'));
+  useEffect(() => setRankPassword(''), [targetUserId]);
   if (!target) return null;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
       <div dir="rtl" className="w-full max-w-md bg-white dark:bg-slate-900 rounded-xl p-5 space-y-3 border border-slate-700 max-h-[90vh] overflow-y-auto">
         <h3 className="font-bold text-sm">تغيير رتبة وصلاحيات: {target.user?.displayName || target.user?.username}</h3>
-        <input type="password" value={rankPassword} onChange={(e) => setRankPassword(e.target.value)} placeholder="كلمة المرور (4+ أحرف للترقية)" className="w-full border rounded px-2.5 py-1.5 text-xs bg-transparent" />
+        <input
+          type="password"
+          value={rankPassword}
+          onChange={(e) => setRankPassword(e.target.value)}
+          disabled={!isGuestAccount || rankChoice === 'GUEST'}
+          placeholder={isGuestAccount ? 'كلمة مرور الزائر (4+ أحرف عند أول ترقية)' : 'مقفولة: الدخول بكلمة مرور الملف'}
+          className="w-full border rounded px-2.5 py-1.5 text-xs bg-transparent disabled:opacity-60 disabled:cursor-not-allowed"
+        />
         <div className="grid grid-cols-2 gap-1.5">
           {['MASTER_ROOT', 'SUPER_ADMIN', 'ADMIN', 'MEMBER', 'GUEST'].filter((rk) => (RANK_INFO[rk]?.power ?? 0) < myPower).map((rk) => (
             <button
@@ -112,6 +122,7 @@ export function RankModal({
               onClick={() => {
                 setRankChoice(rk);
                 setRankCustomPerms(DEFAULT_RANK_PERMISSIONS[rk] || []);
+                if (rk === 'GUEST') setRankPassword('');
               }}
               className={`text-right px-3 py-2 rounded border text-xs font-bold flex justify-between ${rankChoice === rk ? 'bg-[#2596be]/15 border-[#2596be]' : ''}`}
             >
@@ -149,11 +160,11 @@ export function RankModal({
           <button
             type="button"
             onClick={() => {
-              if (rankChoice !== 'GUEST' && target.rank === 'GUEST' && rankPassword.trim().length < 4) {
-                alert('كلمة المرور مطلوبة (4+ أحرف)');
+              if (isGuestAccount && rankChoice !== 'GUEST' && target.rank === 'GUEST' && rankPassword.trim().length < 4) {
+                alert('كلمة مرور الزائر مطلوبة (4+ أحرف)');
                 return;
               }
-              onSave(rankPassword.trim() || undefined);
+              onSave(isGuestAccount ? rankPassword.trim() || undefined : undefined);
               setRankPassword('');
             }}
             className="flex-1 py-2 rounded bg-[#2596be] text-white text-xs font-bold"

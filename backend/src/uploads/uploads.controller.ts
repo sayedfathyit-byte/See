@@ -16,7 +16,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { diskStorage } from 'multer';
 import { extname, join } from 'path';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync } from 'fs';
 import { Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -55,6 +55,26 @@ export class UploadsController implements OnModuleInit, OnModuleDestroy {
     } catch {}
   }
 
+  private validateAndNormalizeImage(file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('لم يتم إرفاق صورة');
+    const bytes = readFileSync(file.path).subarray(0, 12);
+    let extension: string | null = null;
+    if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) extension = '.png';
+    else if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) extension = '.jpg';
+    else if (bytes.length >= 6 && ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('ascii'))) extension = '.gif';
+    else if (bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP') extension = '.webp';
+    if (!extension) {
+      unlinkSync(file.path);
+      throw new BadRequestException('صيغة الصورة غير مدعومة');
+    }
+
+    const prefix = file.filename.startsWith('chat_') ? 'chat_' : '';
+    const filename = `${prefix}${uuidv4()}${extension}`;
+    const destination = join(UPLOAD_DIR, filename);
+    renameSync(file.path, destination);
+    return filename;
+  }
+
   @Post('chat-image')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
@@ -71,10 +91,10 @@ export class UploadsController implements OnModuleInit, OnModuleDestroy {
     }),
   )
   uploadChatImage(@UploadedFile() file: Express.Multer.File) {
-    if (!file) throw new BadRequestException('لم يتم إرفاق صورة');
+    const filename = this.validateAndNormalizeImage(file);
     return {
-      imageId: file.filename,
-      url: `/api/v1/uploads/${file.filename}`,
+      imageId: filename,
+      url: `/api/v1/uploads/${filename}`,
     };
   }
 
@@ -94,10 +114,10 @@ export class UploadsController implements OnModuleInit, OnModuleDestroy {
     }),
   )
   uploadImage(@UploadedFile() file: Express.Multer.File) {
-    if (!file) throw new BadRequestException('لم يتم إرفاق صورة');
+    const filename = this.validateAndNormalizeImage(file);
     return {
-      imageId: file.filename,
-      url: `/api/v1/uploads/${file.filename}`,
+      imageId: filename,
+      url: `/api/v1/uploads/${filename}`,
     };
   }
 

@@ -15,6 +15,7 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
   const [activeTab, setActiveTab] = useState<'overview' | 'settings' | 'accounts' | 'banned' | 'audit' | 'reports'>('overview');
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [removeRoomPassword, setRemoveRoomPassword] = useState(false);
 
   const [overview, setOverview] = useState<any>(null);
   const [settings, setSettings] = useState({
@@ -46,6 +47,7 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
   });
 
   const [accounts, setAccounts] = useState<any[]>([]);
+  const [accountIdentity, setAccountIdentity] = useState<{ username: string; kind: 'profile' | 'guest' | 'new' } | null>(null);
   const [newAccount, setNewAccount] = useState({ username: '', password: '', rank: 'MEMBER', isMachineLocked: false, isMasterGirl: false, permissions: [] as string[] });
   const [editingPermsAcc, setEditingPermsAcc] = useState<any | null>(null);
   const [bans, setBans] = useState<any[]>([]);
@@ -59,6 +61,30 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
     setTimeout(() => setNotice(null), 4000);
   };
 
+  const lookupAccountIdentity = async (username: string) => {
+    const cleanUsername = username.trim();
+    if (!cleanUsername) {
+      setAccountIdentity(null);
+      return;
+    }
+    try {
+      const { data } = await api.post(`/rooms/${roomId}/management/accounts/lookup`, { username: cleanUsername });
+      if (newAccount.username.trim() !== cleanUsername) return;
+      setAccountIdentity(data);
+      if (data.kind === 'profile') setNewAccount((prev) => ({ ...prev, password: '' }));
+    } catch {
+      setAccountIdentity(null);
+    }
+  };
+
+  const accountIdentityMatches = accountIdentity?.username === newAccount.username.trim();
+  const matchingRoomAccount = accounts.find((a: any) => a.username === newAccount.username.trim());
+  const accountAlreadyInRoom = Boolean(matchingRoomAccount);
+  const newProfileTarget = accountIdentityMatches && accountIdentity?.kind === 'new';
+  const existingProfileTarget =
+    (accountIdentityMatches && accountIdentity?.kind === 'profile') || matchingRoomAccount?.usesProfilePassword === true;
+  const accountPasswordLocked = Boolean(existingProfileTarget || accountAlreadyInRoom || newProfileTarget);
+
   const loadTabData = async (tab: string) => {
     setLoading(true);
     try {
@@ -68,6 +94,7 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
       } else if (tab === 'settings') {
         const { data } = await api.get(`/rooms/${roomId}/management/settings`);
         setSettings({ ...settings, ...data, roomPassword: '' });
+        setRemoveRoomPassword(false);
       } else if (tab === 'accounts') {
         const { data } = await api.get(`/rooms/${roomId}/management/accounts`);
         setAccounts(data);
@@ -97,9 +124,11 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
     setLoading(true);
     try {
       const payload: any = { ...settings };
-      if (!payload.roomPassword) delete payload.roomPassword;
+      if (removeRoomPassword) payload.roomPassword = '';
+      else if (!payload.roomPassword) delete payload.roomPassword;
       const { data } = await api.put(`/rooms/${roomId}/management/settings`, payload);
       showNotice(data.message || 'تم حفظ الإعدادات');
+      setRemoveRoomPassword(false);
       onSettingsUpdated?.();
     } catch (err: any) {
       showNotice(err.response?.data?.message || 'حدث خطأ أثناء الحفظ', 'error');
@@ -120,9 +149,22 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
     }
     setLoading(true);
     try {
-      const { data } = await api.post(`/rooms/${roomId}/management/accounts`, newAccount);
+      const identity = accountIdentityMatches
+        ? accountIdentity
+        : (await api.post(`/rooms/${roomId}/management/accounts/lookup`, { username: newAccount.username.trim() })).data;
+      setAccountIdentity(identity);
+      if (identity?.kind === 'new') {
+        showNotice('الملف غير موجود؛ إنشاء الملفات متاح من لوحة الإدارة فقط', 'error');
+        return;
+      }
+      const payload = {
+        ...newAccount,
+        password: identity?.kind === 'profile' ? '' : newAccount.password,
+      };
+      const { data } = await api.post(`/rooms/${roomId}/management/accounts`, payload);
       showNotice(data.message || 'تمت الإضافة');
       setNewAccount({ username: '', password: '', rank: 'MEMBER', isMachineLocked: false, isMasterGirl: false, permissions: [] });
+      setAccountIdentity(null);
       loadTabData('accounts');
     } catch (err: any) {
       showNotice(err.response?.data?.message || 'حدث خطأ', 'error');
@@ -200,7 +242,11 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
                   <label className="flex items-center gap-1.5"><input type="checkbox" checked={settings.smileysEnabled} onChange={(e) => setSettings({ ...settings, smileysEnabled: e.target.checked })} /><span>تفعيل الإيموشنات</span></label>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <div><label className="block font-bold mb-1">كلمة مرور الغرفة (اتركها فارغة بدون تغيير)</label><input type="password" value={settings.roomPassword} onChange={(e) => setSettings({ ...settings, roomPassword: e.target.value })} className="w-full h-8 px-2 rounded border bg-transparent" /></div>
+                  <div>
+                    <label className="block font-bold mb-1">كلمة مرور الغرفة (اتركها فارغة بدون تغيير)</label>
+                    <input type="password" value={settings.roomPassword} disabled={removeRoomPassword} onChange={(e) => setSettings({ ...settings, roomPassword: e.target.value })} className="w-full h-8 px-2 rounded border bg-transparent disabled:opacity-50" />
+                    <label className="mt-1.5 flex items-center gap-1.5"><input type="checkbox" checked={removeRoomPassword} onChange={(e) => setRemoveRoomPassword(e.target.checked)} /><span>إزالة كلمة مرور الغرفة</span></label>
+                  </div>
                   <div><label className="block font-bold mb-1">الكلمات المحظورة</label><input value={settings.bannedWords} onChange={(e) => setSettings({ ...settings, bannedWords: e.target.value })} placeholder="كلمة1, كلمة2" className="w-full h-8 px-2 rounded border bg-transparent" /></div>
                 </div>
                 <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 space-y-2.5 bg-slate-50/50 dark:bg-slate-800/30">
@@ -243,11 +289,37 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
 
             {activeTab === 'accounts' && (
               <div className="space-y-4">
-                <p className="text-slate-500">يمكنك إضافة وإدارة الحسابات ذات الرتب الأقل من رتبتك فقط (رتبة ROOT من إدارة الشات فقط).</p>
+                <p className="text-slate-500">يمكنك منح الرتب وإدارة الحسابات الأقل من رتبتك. الملفات تُنشأ من لوحة الإدارة فقط؛ الملف المسجل يستخدم كلمة مرور ملفه، والزائر يحتاج كلمة مرور غرفة عند منحه رتبة.</p>
                 <form onSubmit={handleAddAccount} className="p-3 rounded border space-y-2">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <input type="text" required placeholder="اسم المستخدم" value={newAccount.username} onChange={(e) => setNewAccount({ ...newAccount, username: e.target.value })} className="h-8 px-2 rounded border bg-transparent" />
-                    <input type="password" placeholder="كلمة المرور (4+) — اختيارية للمستخدمين الموجودين" disabled={accounts.some((a: any) => a.username?.toLowerCase() === newAccount.username.trim().toLowerCase())} value={newAccount.password} onChange={(e) => setNewAccount({ ...newAccount, password: e.target.value })} className="h-8 px-2 rounded border bg-transparent disabled:opacity-50 disabled:cursor-not-allowed" />
+                    <input
+                      type="text"
+                      required
+                      placeholder="اسم المستخدم"
+                      value={newAccount.username}
+                      onBlur={(e) => lookupAccountIdentity(e.target.value)}
+                      onChange={(e) => {
+                        setAccountIdentity(null);
+                        setNewAccount({ ...newAccount, username: e.target.value, password: '' });
+                      }}
+                      className="h-8 px-2 rounded border bg-transparent"
+                    />
+                    <input
+                      type="password"
+                      placeholder={
+                        newProfileTarget
+                          ? 'الملفات تُنشأ من لوحة الإدارة'
+                          : existingProfileTarget
+                          ? 'مقفولة: كلمة مرور الملف'
+                          : accountAlreadyInRoom
+                            ? 'مقفولة: كلمة مرور الزائر المسجلة'
+                            : 'كلمة المرور (4+)'
+                      }
+                      disabled={accountPasswordLocked}
+                      value={newAccount.password}
+                      onChange={(e) => setNewAccount({ ...newAccount, password: e.target.value })}
+                      className="h-8 px-2 rounded border bg-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                    />
                     <select
                       value={newAccount.rank}
                       onChange={(e) => setNewAccount({ ...newAccount, rank: e.target.value, permissions: DEFAULT_RANK_PERMISSIONS[e.target.value] || [] })}
@@ -258,8 +330,11 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
                       <option value="ADMIN">أدمن</option>
                       <option value="MEMBER">ممبر</option>
                     </select>
-                    <button type="submit" disabled={loading} className="h-8 bg-[#2596be] text-white rounded font-bold">+ إضافة</button>
+                    <button type="submit" disabled={loading || newProfileTarget} className="h-8 bg-[#2596be] text-white rounded font-bold disabled:opacity-50">+ إضافة</button>
                   </div>
+                  {newProfileTarget && (
+                    <p className="text-xs font-bold text-rose-600">الملف غير موجود. أنشئ الملفات من لوحة الإدارة، ثم ارجع لمنحها رتبة الغرفة.</p>
+                  )}
                   <div className="flex flex-wrap items-center gap-4">
                     <label className="flex items-center gap-1.5 cursor-pointer">
                       <input type="checkbox" checked={newAccount.isMachineLocked} onChange={(e) => setNewAccount({ ...newAccount, isMachineLocked: e.target.checked })} className="accent-amber-500" />
@@ -341,18 +416,20 @@ export function RoomManagementModal({ roomId, roomTitle, onClose, onSettingsUpda
                               >
                                 {acc.isMachineLocked ? '🔒 مقفل' : '🔓 قفل'}
                               </button>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const pw = prompt(`كلمة مرور جديدة لـ ${acc.username} (4+ أحرف):`);
-                                  if (!pw || pw.length < 4) return;
-                                  await api.put(`/rooms/${roomId}/management/accounts/${acc.id}/password`, { password: pw });
-                                  showNotice('تم تغيير كلمة المرور');
-                                }}
-                                className="px-2 py-1 text-blue-600 font-bold"
-                              >
-                                🔑
-                              </button>
+                              {!acc.usesProfilePassword && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const pw = prompt(`كلمة مرور جديدة لـ ${acc.username} (4+ أحرف):`);
+                                    if (!pw || pw.length < 4) return;
+                                    await api.put(`/rooms/${roomId}/management/accounts/${acc.id}/password`, { password: pw });
+                                    showNotice('تم تغيير كلمة مرور الزائر');
+                                  }}
+                                  className="px-2 py-1 text-blue-600 font-bold"
+                                >
+                                  🔑
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={async () => {

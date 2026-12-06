@@ -4,6 +4,7 @@ import { ChatService } from './chat.service';
 import { ChatGateway } from './chat.gateway';
 import { MicQueueService } from './mic-queue.service';
 import { GiftsModule } from '../gifts/gifts.module';
+import { VoiceModule } from '../voice/voice.module';
 
 @Module({
   imports: [
@@ -14,6 +15,7 @@ import { GiftsModule } from '../gifts/gifts.module';
       })(),
     }),
     GiftsModule,
+    VoiceModule,
   ],
   providers: [ChatService, MicQueueService, ChatGateway],
   exports: [ChatService],

@@ -17,13 +17,11 @@ export class RoomReportsService {
       reportedUserId: string;
       reportedName?: string;
       sourceType?: 'PUBLIC' | 'PRIVATE' | 'PROFILE';
-      messageText: string;
-      contextMessages?: Array<{ senderName: string; text: string; createdAt?: string }>;
       reason: string;
       details?: string;
     },
   ) {
-    if (!data.reportedUserId || !data.messageText?.trim() || !data.reason) {
+    if (!data.reportedUserId || !data.reason) {
       throw new BadRequestException('بيانات البلاغ غير مكتملة');
     }
     if (reporterId === data.reportedUserId) {
@@ -44,33 +42,11 @@ export class RoomReportsService {
       throw new BadRequestException('لقد أرسلت بلاغات كثيرة في وقت قصير، انتظر قليلاً');
     }
 
-    const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-    const dup = await this.prisma.roomReport.findFirst({
-      where: {
-        roomId,
-        reporterId,
-        reportedUserId: data.reportedUserId,
-        messageText: data.messageText.trim(),
-        createdAt: { gte: fiveMinutesAgo },
-      },
-    });
-    if (dup) {
-      throw new BadRequestException('تم إرسال بلاغ مسبقاً على نفس هذه الرسالة');
-    }
-
     const reportedUser = await this.prisma.user.findUnique({
       where: { id: data.reportedUserId },
       select: { id: true, displayName: true },
     });
     if (!reportedUser) throw new NotFoundException('العضو المبلّغ عنه غير موجود');
-
-    const safeContext = Array.isArray(data.contextMessages)
-      ? data.contextMessages.slice(-5).map((m) => ({
-          senderName: String(m.senderName || '').slice(0, 60),
-          text: String(m.text || '').slice(0, 400),
-          createdAt: m.createdAt || undefined,
-        }))
-      : [];
 
     const report = await this.prisma.roomReport.create({
       data: {
@@ -79,8 +55,8 @@ export class RoomReportsService {
         reportedUserId: data.reportedUserId,
         reportedName: data.reportedName?.trim() || reportedUser.displayName,
         sourceType: data.sourceType || 'PUBLIC',
-        messageText: data.messageText.trim().slice(0, 1000),
-        contextJson: safeContext.length ? JSON.stringify(safeContext) : null,
+        messageText: 'محتوى الرسالة غير محفوظ',
+        contextJson: null,
         reason: String(data.reason).slice(0, 40),
         details: data.details?.trim()?.slice(0, 500) || null,
       },
@@ -106,7 +82,20 @@ export class RoomReportsService {
     await this.roomsService.checkRoomManagementAccess(roomId, userId);
     const list = await this.prisma.roomReport.findMany({
       where: { roomId },
-      include: {
+      select: {
+        id: true,
+        roomId: true,
+        reporterId: true,
+        reportedUserId: true,
+        reportedName: true,
+        sourceType: true,
+        reason: true,
+        details: true,
+        status: true,
+        resolvedById: true,
+        resolvedNote: true,
+        createdAt: true,
+        resolvedAt: true,
         reporter: { select: { id: true, displayName: true, username: true } },
         reportedUser: { select: { id: true, displayName: true, username: true } },
         resolvedBy: { select: { id: true, displayName: true } },
@@ -114,10 +103,7 @@ export class RoomReportsService {
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
       take: 100,
     });
-    return list.map((r) => ({
-      ...r,
-      context: r.contextJson ? (() => { try { return JSON.parse(r.contextJson); } catch { return []; } })() : [],
-    }));
+    return list.map((report) => ({ ...report, messageText: 'محتوى الرسالة غير محفوظ', context: [] }));
   }
 
   async resolveReport(
@@ -127,7 +113,10 @@ export class RoomReportsService {
     body: { status: 'RESOLVED' | 'DISMISSED'; resolvedNote?: string },
   ) {
     await this.roomsService.checkRoomManagementAccess(roomId, userId);
-    const existing = await this.prisma.roomReport.findFirst({ where: { id: reportId, roomId } });
+    const existing = await this.prisma.roomReport.findFirst({
+      where: { id: reportId, roomId },
+      select: { id: true, reportedUserId: true, reason: true },
+    });
     if (!existing) throw new NotFoundException('البلاغ غير موجود');
     const status = body.status === 'DISMISSED' ? 'DISMISSED' : 'RESOLVED';
     const updated = await this.prisma.roomReport.update({
@@ -137,6 +126,21 @@ export class RoomReportsService {
         resolvedById: userId,
         resolvedNote: body.resolvedNote?.trim() || null,
         resolvedAt: new Date(),
+      },
+      select: {
+        id: true,
+        roomId: true,
+        reporterId: true,
+        reportedUserId: true,
+        reportedName: true,
+        sourceType: true,
+        reason: true,
+        details: true,
+        status: true,
+        resolvedById: true,
+        resolvedNote: true,
+        createdAt: true,
+        resolvedAt: true,
       },
     });
     await this.prisma.roomAuditLog.create({
@@ -148,6 +152,13 @@ export class RoomReportsService {
         details: JSON.stringify({ reportId, reason: existing.reason }),
       },
     });
-    return { ok: true, report: updated };
+    return {
+      ok: true,
+      report: {
+        ...updated,
+        messageText: 'محتوى الرسالة غير محفوظ',
+        contextJson: null,
+      },
+    };
   }
 }
