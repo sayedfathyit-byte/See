@@ -37,7 +37,7 @@ export function RoomChatMessages({
   onReport,
 }: RoomChatMessagesProps) {
   return (
-    <div className="flex-1 overflow-y-auto bg-white dark:bg-slate-900 pb-2 text-sm">
+    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain bg-white dark:bg-slate-900 pb-2 text-sm">
       {activeTab === 'public' ? (
         <>
           {!welcomeDismissed && (

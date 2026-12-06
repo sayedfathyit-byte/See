@@ -201,6 +201,33 @@ export default function RoomPage() {
   }, [participants]);
 
   useEffect(() => {
+    const root = document.documentElement;
+    const visualViewport = window.visualViewport;
+    const syncRoomViewport = () => {
+      const viewport = window.visualViewport;
+      const height = viewport?.height ?? window.innerHeight;
+      const offsetTop = viewport?.offsetTop ?? 0;
+      root.style.setProperty('--see-room-viewport-height', `${Math.max(1, height)}px`);
+      root.style.setProperty('--see-room-viewport-top', `${Math.max(0, offsetTop)}px`);
+    };
+
+    syncRoomViewport();
+    window.addEventListener('resize', syncRoomViewport);
+    window.addEventListener('orientationchange', syncRoomViewport);
+    visualViewport?.addEventListener('resize', syncRoomViewport);
+    visualViewport?.addEventListener('scroll', syncRoomViewport);
+
+    return () => {
+      window.removeEventListener('resize', syncRoomViewport);
+      window.removeEventListener('orientationchange', syncRoomViewport);
+      visualViewport?.removeEventListener('resize', syncRoomViewport);
+      visualViewport?.removeEventListener('scroll', syncRoomViewport);
+      root.style.removeProperty('--see-room-viewport-height');
+      root.style.removeProperty('--see-room-viewport-top');
+    };
+  }, []);
+
+  useEffect(() => {
     userSettingsRef.current = userSettings;
     applyLanguage(userSettings.language);
   }, [userSettings]);
@@ -939,8 +966,12 @@ export default function RoomPage() {
         </div>
       )}
     <div
-      className="lg-window flex h-[100dvh] min-h-0 flex-col select-none"
+      className="lg-window fixed inset-x-0 flex min-h-0 flex-col overflow-hidden select-none"
       style={{
+        height: 'var(--see-room-viewport-height, 100dvh)',
+        top: 'var(--see-room-viewport-top, 0px)',
+        paddingTop: 'env(safe-area-inset-top)',
+        paddingBottom: 'env(safe-area-inset-bottom)',
         ['--room-title' as any]: room?.titleColor || '#bcbfdc',
         ['--room-font' as any]: room?.textColor || '#3e3e7b',
         backgroundColor: room?.titleColor || undefined,
@@ -1033,7 +1064,7 @@ export default function RoomPage() {
       {/* Main Body */}
       <div
         dir="ltr"
-        className="lg-body flex min-h-0 flex-1 gap-0"
+        className="lg-body flex min-h-0 flex-1 gap-0 overflow-hidden"
         style={{ backgroundColor: room?.backColor || undefined }}
         onTouchStart={(e) => { (e.currentTarget as any)._swx = e.touches[0].clientX; }}
         onTouchEnd={(e) => {
@@ -1106,8 +1137,8 @@ export default function RoomPage() {
         />
 
         {/* Chat Area */}
-        <section className="lg-panel flex min-w-0 flex-1 flex-col" style={{ borderColor: room?.borderColor || undefined }} dir="rtl">
-          <div className="lg-head flex items-center gap-1 px-2 overflow-x-auto text-xs">
+        <section className="lg-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" style={{ borderColor: room?.borderColor || undefined }} dir="rtl">
+          <div className="lg-head flex shrink-0 items-center gap-1 px-2 overflow-x-auto text-xs">
             <button type="button" onClick={() => setActiveTab('public')} className={`px-3 py-1 rounded-t border-b-2 font-bold ${activeTab === 'public' ? 'border-[#2596be] bg-white dark:bg-slate-900' : 'opacity-70'}`}>
               الدردشة العامة
             </button>
@@ -1176,9 +1207,9 @@ export default function RoomPage() {
             onReport={setReportTarget}
           />
 
-          {typingUsers.length > 0 && activeTab === 'public' && <div className="px-3 py-0.5 text-[11px] text-slate-500">{typingUsers.join('، ')} يكتب الآن...</div>}
+          {typingUsers.length > 0 && activeTab === 'public' && <div className="shrink-0 px-3 py-0.5 text-[11px] text-slate-500">{typingUsers.join('، ')} يكتب الآن...</div>}
 
-          <div className="lg-msgbar p-1.5 space-y-1.5 relative">
+          <div className="lg-msgbar shrink-0 p-1.5 space-y-1.5 relative">
             {showSmileys && <EmojiPicker onSelect={(code) => setText((prev) => prev + ` ${code} `)} onClose={() => setShowSmileys(false)} />}
             <div className="flex items-center gap-1.5 px-1 overflow-x-auto">
               <button type="button" onClick={() => setComposerSettings((prev) => ({ ...prev, isBold: !prev.isBold }))} className={`p-1 rounded ${isBold ? 'bg-[#2596be] text-white' : ''}`}><Bold className="w-3.5 h-3.5" /></button>
