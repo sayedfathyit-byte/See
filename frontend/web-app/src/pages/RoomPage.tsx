@@ -167,8 +167,14 @@ export default function RoomPage() {
   // Room actions wait for the server to confirm membership after JoinRoom.
   const roomJoinedRef = useRef(false);
 
-  const updateTyping = (isTyping: boolean) => {
+  const emitRoomEvent = (event: string, payload: Record<string, any> = {}) => {
     const socket = socketRef.current;
+    if (!roomJoinedRef.current || !socket?.connected) return false;
+    socket.emit(event, { ...payload, roomId });
+    return true;
+  };
+
+  const updateTyping = (isTyping: boolean) => {
     if (typingTimerRef.current !== null) window.clearTimeout(typingTimerRef.current);
     typingTimerRef.current = null;
     if (isTyping) {
@@ -176,15 +182,15 @@ export default function RoomPage() {
         typingActiveRef.current = false;
         return;
       }
-      if (!typingActiveRef.current) socket?.emit('SetTyping', { roomId, isTyping: true });
+      if (!typingActiveRef.current) emitRoomEvent('SetTyping', { isTyping: true });
       typingActiveRef.current = true;
       typingTimerRef.current = window.setTimeout(() => {
-        if (roomJoinedRef.current) socketRef.current?.emit('SetTyping', { roomId, isTyping: false });
+        emitRoomEvent('SetTyping', { isTyping: false });
         typingActiveRef.current = false;
         typingTimerRef.current = null;
       }, 1800);
     } else {
-      if (typingActiveRef.current && roomJoinedRef.current) socket?.emit('SetTyping', { roomId, isTyping: false });
+      if (typingActiveRef.current) emitRoomEvent('SetTyping', { isTyping: false });
       typingActiveRef.current = false;
     }
   };
@@ -291,7 +297,6 @@ export default function RoomPage() {
       .then(([roomRes, partRes]) => {
         setRoom(roomRes.data);
         setParticipants(partRes.data);
-        setJoining(false);
       })
       .catch((err: any) => setError(err.response?.data?.message || 'تعذر تحميل الغرفة'));
 
@@ -323,28 +328,36 @@ export default function RoomPage() {
 
     socket.on('connect', () => {
       roomJoinedRef.current = false;
+      setJoining(true);
       setReconnecting(false);
       socket.emit('JoinRoom', { roomId, password: roomPassword });
     });
 
     const heartbeatTimer = window.setInterval(() => {
-      if (socket.connected && roomJoinedRef.current) socket.emit('RoomHeartbeat', { roomId });
+      emitRoomEvent('RoomHeartbeat');
     }, 30000);
 
     socket.on('disconnect', () => {
       roomJoinedRef.current = false;
       typingActiveRef.current = false;
+      setJoining(true);
       setReconnecting(true);
     });
 
-    socket.on('RoomError', (p: { message: string }) => setError(p.message));
+    socket.on('RoomError', (p: { message: string; code?: string; eventName?: string }) => {
+      if (p.code === 'ROOM_MEMBERSHIP_REQUIRED') {
+        console.warn(`[SEEChat] Ignored ${p.eventName || 'room'} request before room membership was confirmed.`);
+        return;
+      }
+      setError(p.message || 'تعذر دخول الغرفة');
+    });
     socket.on('Error', (p: { message: string }) => alert(p.message));
 
     socket.on('RoomJoined', ({ roomId: joinedRoomId, participant }: any) => {
       if (joinedRoomId !== roomId || !participant) return;
       roomJoinedRef.current = true;
       setError('');
-      socket.emit('SetPmPrivacy', { roomId, pmPrivacy: userSettingsRef.current.pmPrivacy });
+      emitRoomEvent('SetPmPrivacy', { pmPrivacy: userSettingsRef.current.pmPrivacy });
       setParticipants((prev) => (prev.some((x) => x.userId === participant.userId) ? prev.map((x) => (x.userId === participant.userId ? participant : x)) : [...prev, participant]));
       setJoining(false);
       api.get(`/rooms/${roomId}/participants`).then(({ data }) => setParticipants(data)).catch(() => {});
@@ -555,6 +568,7 @@ export default function RoomPage() {
           .catch(() => setAudioRouteWarning('تعذر إعادة توجيه الصوت إلى مكبر الهاتف'));
       }
       if (socket.connected) return;
+      setJoining(true);
       setReconnecting(true);
       socket.connect();
     };
@@ -614,7 +628,11 @@ export default function RoomPage() {
       else reject(new Error(result.message || 'لم تتم الموافقة على المايك'));
     };
     socket.on('MicGrantResult', onResult);
-    socket.emit('GrantMic', { roomId, requestId });
+    if (!emitRoomEvent('GrantMic', { requestId })) {
+      window.clearTimeout(timer);
+      socket.off('MicGrantResult', onResult);
+      reject(new Error('اتصال الغرفة غير جاهز'));
+    }
   });
 
   const toggleTalk = async () => {
@@ -722,7 +740,7 @@ export default function RoomPage() {
         pendingAudioTrack?.stop();
         pendingRoom?.disconnect();
         setSpeakerphoneRoute(false).catch(() => {});
-        if (requestedMic) socketRef.current?.emit('RevokeMic', { roomId });
+        if (requestedMic) emitRoomEvent('RevokeMic');
         if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error?.name)) {
           alert('اسمح باستخدام الميكروفون من نافذة الصلاحيات. لو كنت رفضت قبل كده، فعّله من إعدادات الموقع أو التطبيق ثم حاول مرة أخرى.');
         } else if (error?.name === 'NotFoundError' || error?.name === 'DevicesNotFoundError') {
@@ -756,7 +774,7 @@ export default function RoomPage() {
         await lkRoomRef.current.localParticipant.setMicrophoneEnabled(next);
       }
       setMicEnabled(next);
-      if (!next) socketRef.current?.emit('RevokeMic', { roomId });
+      if (!next) emitRoomEvent('RevokeMic');
     }
   };
 
@@ -767,7 +785,7 @@ export default function RoomPage() {
     }
     const next = !handRaised;
     setHandRaised(next);
-    socketRef.current?.emit(next ? 'RaiseHand' : 'LowerHand', { roomId });
+    emitRoomEvent(next ? 'RaiseHand' : 'LowerHand');
   };
 
   const sendMessage = (e: React.FormEvent) => {
@@ -780,17 +798,15 @@ export default function RoomPage() {
       alert('أنت مكتوم حالياً');
       return;
     }
-    if (!text.trim() || !socketRef.current) return;
+    if (!text.trim() || !roomJoinedRef.current || !socketRef.current?.connected) return;
     updateTyping(false);
     if (activeTab === 'public') {
-      socketRef.current.emit('SendMessage', {
-        roomId,
+      emitRoomEvent('SendMessage', {
         text: text.trim(),
         style: { color: textColor, bold: isBold, italic: isItalic, underline: isUnderline, size: fontSize },
       });
     } else {
-      socketRef.current.emit('SendPrivateMessage', {
-        roomId,
+      emitRoomEvent('SendPrivateMessage', {
         receiverId: activeTab,
         text: text.trim(),
         style: { color: textColor, bold: isBold, italic: isItalic, underline: isUnderline, size: fontSize },
@@ -834,9 +850,9 @@ export default function RoomPage() {
     try {
       const { data } = await api.post('/uploads/chat-image', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
       if (activeTab === 'public') {
-        socketRef.current?.emit('SendMessage', { roomId, text: '📷 صورة', imageId: data.imageId });
+        emitRoomEvent('SendMessage', { text: '📷 صورة', imageId: data.imageId });
       } else {
-        socketRef.current?.emit('SendPrivateMessage', { roomId, receiverId: activeTab, text: '📷 صورة', imageId: data.imageId });
+        emitRoomEvent('SendPrivateMessage', { receiverId: activeTab, text: '📷 صورة', imageId: data.imageId });
       }
     } catch {
       alert('فشل رفع الصورة');
@@ -1044,7 +1060,7 @@ export default function RoomPage() {
           onOpenPrivateChat={openPrivateChat}
           onChangeStatus={(st) => {
             setMyStatus(st);
-            socketRef.current?.emit('SetStatus', { roomId, status: st });
+            emitRoomEvent('SetStatus', { status: st });
           }}
           onToggleTalk={toggleTalk}
           onPttHoldChange={(holding) => {
@@ -1058,7 +1074,7 @@ export default function RoomPage() {
           onOpenVoteModal={() => setShowVoteModal(true)}
           onOpenBroadcastModal={() => setShowBroadcastModal(true)}
           onOpenManagementModal={() => { setPendingReportsCount(0); setShowManagementModal(true); }}
-          onEmitSocket={(ev, payload) => socketRef.current?.emit(ev, { roomId, ...payload })}
+          onEmitSocket={(ev, payload) => emitRoomEvent(ev, payload)}
         />
 
         {/* Desktop Resizer */}
@@ -1117,11 +1133,11 @@ export default function RoomPage() {
             <div className="bg-indigo-500/10 border-b p-3 text-xs space-y-2">
               <div className="flex justify-between font-bold">
                 <span>📊 تصويت: {activeVote.question}</span>
-                {hasPerm('VOTE_CONTROL') && <button onClick={() => socketRef.current?.emit('CancelVote', { roomId, voteId: activeVote.id })} className="text-rose-500">إنهاء</button>}
+                {hasPerm('VOTE_CONTROL') && <button onClick={() => emitRoomEvent('CancelVote', { voteId: activeVote.id })} className="text-rose-500">إنهاء</button>}
               </div>
               <div className="flex flex-wrap gap-2">
                 {(activeVote.options as string[]).map((opt, idx) => (
-                  <button key={idx} onClick={() => socketRef.current?.emit('CastVote', { roomId, voteId: activeVote.id, choice: idx })} className="px-3 py-1 rounded bg-white dark:bg-slate-800 border">
+                  <button key={idx} onClick={() => emitRoomEvent('CastVote', { voteId: activeVote.id, choice: idx })} className="px-3 py-1 rounded bg-white dark:bg-slate-800 border">
                     {opt} ({(activeVote.ballots || []).filter((b: any) => b.choice === idx).length})
                   </button>
                 ))}
@@ -1141,7 +1157,7 @@ export default function RoomPage() {
             activePmChat={activePmChat}
             messagesEndRef={messagesEndRef}
             hasDeletePerm={hasPerm('DELETE_MESSAGE')}
-            onDeleteMessage={(messageId) => socketRef.current?.emit('DeleteMessage', { roomId, messageId })}
+            onDeleteMessage={(messageId) => emitRoomEvent('DeleteMessage', { messageId })}
             onReport={setReportTarget}
           />
 
@@ -1170,7 +1186,7 @@ export default function RoomPage() {
                 <img src="/assets/pause-chat-C6FiNIA8.png" alt="إيقاف" className="w-4 h-4" />
               </button>
               {hasPerm('CLEAR_CHAT') && (
-                <button type="button" onClick={() => socketRef.current?.emit('ClearChat', { roomId })} className="p-1 rounded hover:bg-black/10">
+                <button type="button" onClick={() => emitRoomEvent('ClearChat')} className="p-1 rounded hover:bg-black/10">
                   <img src="/assets/clear-broom-DzfORRFV.png" alt="مسح" className="w-4 h-4" />
                 </button>
               )}
@@ -1210,13 +1226,13 @@ export default function RoomPage() {
       <VoteModal
         open={showVoteModal}
         onClose={() => setShowVoteModal(false)}
-        onStartVote={(question, options) => socketRef.current?.emit('StartVote', { roomId, question, options })}
+        onStartVote={(question, options) => emitRoomEvent('StartVote', { question, options })}
       />
 
       <BroadcastModal
         open={showBroadcastModal}
         onClose={() => setShowBroadcastModal(false)}
-        onSendBroadcast={(message) => socketRef.current?.emit('Broadcast', { roomId, message })}
+        onSendBroadcast={(message) => emitRoomEvent('Broadcast', { message })}
       />
 
       <RankModal
@@ -1228,8 +1244,7 @@ export default function RoomPage() {
         setRankCustomPerms={setRankCustomPerms}
         onClose={() => setRankTarget(null)}
         onSave={(password) => {
-          socketRef.current?.emit('GrantRank', {
-            roomId,
+          emitRoomEvent('GrantRank', {
             targetUserId: rankTarget.userId,
             rank: rankChoice,
             password,
@@ -1246,10 +1261,10 @@ export default function RoomPage() {
           onClose={() => setShowManagementModal(false)}
           onSettingsUpdated={() => {
             api.get(`/rooms/${roomId}`).then((res) => setRoom(res.data));
-            socketRef.current?.emit('NotifySettingsUpdated', { roomId });
+            emitRoomEvent('NotifySettingsUpdated');
           }}
           onAmbientUpdated={(amb) => {
-            socketRef.current?.emit('UpdateRoomAmbient', { roomId, ...amb });
+            emitRoomEvent('UpdateRoomAmbient', amb);
           }}
         />
       )}
@@ -1260,7 +1275,7 @@ export default function RoomPage() {
           onSave={(next) => {
             setUserSettings(next);
             applyLanguage(next.language);
-            socketRef.current?.emit('SetPmPrivacy', { roomId, pmPrivacy: next.pmPrivacy });
+            emitRoomEvent('SetPmPrivacy', { pmPrivacy: next.pmPrivacy });
             api.put('/users/me/settings', { showOnlineRoomToFriends: next.showOnlineRoomToFriends }).catch(() => {});
           }}
           onClose={() => setShowUserSettings(false)}
@@ -1276,7 +1291,7 @@ export default function RoomPage() {
           receiverName={giftReceiver.name}
           balance={balance}
           onSend={(giftId, quantity, note) => {
-            socketRef.current?.emit('SendGift', { roomId, receiverId: giftReceiver.id, giftId, quantity, note })
+            emitRoomEvent('SendGift', { receiverId: giftReceiver.id, giftId, quantity, note })
           }}
         />
       )}
@@ -1318,7 +1333,7 @@ export default function RoomPage() {
         onClose={() => setTransferTarget(null)}
         onConfirm={(amount, note) => {
           if (!transferTarget) return;
-          socketRef.current?.emit('TransferCoins', { roomId, receiverId: transferTarget.id, amount, note });
+          emitRoomEvent('TransferCoins', { receiverId: transferTarget.id, amount, note });
         }}
       />
 
@@ -1367,7 +1382,7 @@ export default function RoomPage() {
         onToggleIgnore={(uid) => {
           setIgnoredUsers((prev) => { const n = new Set(prev); n.has(uid) ? n.delete(uid) : n.add(uid); return n; });
         }}
-        onEmitSocket={(ev, payload) => socketRef.current?.emit(ev, { roomId, ...payload })}
+        onEmitSocket={(ev, payload) => emitRoomEvent(ev, payload)}
         onOpenRankModal={(participant, defaultPerms) => {
           setRankChoice(participant.rank === 'GUEST' ? 'MEMBER' : participant.rank);
           setRankCustomPerms(defaultPerms);

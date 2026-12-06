@@ -110,7 +110,13 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
           if (this.roomScopedEvents.has(eventName)) {
             const info = this.clients.get(socket.id);
             if (typeof payload?.roomId !== 'string' || !payload.roomId || !info || info.roomId !== payload.roomId) {
-              socket.emit('RoomError', { message: 'يجب دخول الغرفة لتنفيذ هذا الطلب' });
+              const rejectedEvent = typeof eventName === 'string' ? eventName.slice(0, 80) : 'unknown';
+              console.warn(`[ChatGateway] Rejected ${rejectedEvent} before room membership was confirmed`);
+              socket.emit('RoomError', {
+                code: 'ROOM_MEMBERSHIP_REQUIRED',
+                eventName: rejectedEvent,
+                message: 'يجب دخول الغرفة لتنفيذ هذا الطلب',
+              });
               return evNext(new Error('ROOM_MEMBERSHIP_REQUIRED'));
             }
           }
@@ -187,7 +193,10 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   @SubscribeMessage('JoinRoom')
   async handleJoinRoom(@ConnectedSocket() client: Socket, @MessageBody() data: { roomId: string; password?: string }) {
     const info = this.clients.get(client.id);
-    if (!info || typeof data?.roomId !== 'string' || !data.roomId.trim()) return;
+    if (!info || typeof data?.roomId !== 'string' || !data.roomId.trim()) {
+      client.emit('RoomError', { code: 'ROOM_JOIN_FAILED', message: 'تعذر بدء اتصال الغرفة. حاول الدخول مرة أخرى.' });
+      return;
+    }
     try {
       if (info.roomId && info.roomId !== data.roomId) {
         client.leave(info.roomId);
@@ -209,7 +218,7 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
       const micState = await this.chatService.getMicQueueAndSpeakers(data.roomId);
       client.emit('MicQueueUpdated', { roomId: data.roomId, ...micState });
     } catch (err: any) {
-      client.emit('RoomError', { message: err.message || 'تعذر دخول الغرفة' });
+      client.emit('RoomError', { code: 'ROOM_JOIN_FAILED', message: err.message || 'تعذر دخول الغرفة' });
     }
   }
 
