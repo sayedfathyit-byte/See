@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import * as bcrypt from 'bcryptjs';
+import { AVATAR_COUNT } from '../common/avatar.constants';
 
 @Injectable()
 export class UsersService {
@@ -132,7 +133,7 @@ export class UsersService {
   }
 
   async updateAvatar(userId: string, data: { avatarUrl?: string; avatarIndex?: number }) {
-    if (data.avatarIndex !== undefined && (!Number.isInteger(data.avatarIndex) || data.avatarIndex < 0 || data.avatarIndex >= 10)) {
+    if (data.avatarIndex !== undefined && (!Number.isInteger(data.avatarIndex) || data.avatarIndex < 0 || data.avatarIndex >= AVATAR_COUNT)) {
       throw new BadRequestException('الصورة المختارة غير صالحة');
     }
     return this.prisma.user.update({

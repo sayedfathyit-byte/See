@@ -28,6 +28,8 @@ export default function RoomsPage() {
   const [selectedZone, setSelectedZone] = useState<string>('ALL');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [roomsLoadError, setRoomsLoadError] = useState('');
+  const [roomsLoadAttempt, setRoomsLoadAttempt] = useState(0);
 
   const [joiningRoom, setJoiningRoom] = useState<any>(null);
   const [entryMode, setEntryMode] = useState<'guest' | 'member' | 'root'>('guest');
@@ -51,13 +53,28 @@ export default function RoomsPage() {
   }, [isProfileOwner]);
 
   useEffect(() => {
-    Promise.all([api.get('/zones'), api.get('/rooms')])
-      .then(([zRes, rRes]) => {
-        setZones(zRes.data || []);
-        setRooms(rRes.data || []);
-      })
-      .finally(() => setLoading(false));
-  }, []);
+    let active = true;
+    setLoading(true);
+    setRoomsLoadError('');
+
+    Promise.allSettled([api.get('/zones'), api.get('/rooms')]).then(([zonesResult, roomsResult]) => {
+      if (!active) return;
+      setZones(zonesResult.status === 'fulfilled' && Array.isArray(zonesResult.value.data) ? zonesResult.value.data : []);
+
+      if (roomsResult.status === 'fulfilled' && Array.isArray(roomsResult.value.data)) {
+        setRooms(roomsResult.value.data);
+      } else {
+        setRooms([]);
+        const error = roomsResult.status === 'rejected' ? roomsResult.reason : null;
+        const serverMessage = error?.response?.data?.message;
+        setRoomsLoadError(typeof serverMessage === 'string' ? serverMessage : 'تعذر الاتصال بالخادم لتحميل الغرف. تحقق من الإنترنت ثم أعد المحاولة.');
+      }
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+
+    return () => { active = false; };
+  }, [roomsLoadAttempt]);
 
   const openEntry = (room: any) => {
     setJoiningRoom(room);
@@ -241,6 +258,17 @@ export default function RoomsPage() {
 
           {loading ? (
             <div className="p-8 text-center text-sm text-slate-500">جاري تحميل الغرف...</div>
+          ) : roomsLoadError ? (
+            <div role="alert" className="p-8 flex flex-col items-center gap-3 text-center text-sm text-rose-600 dark:text-rose-300">
+              <p>{roomsLoadError}</p>
+              <button
+                type="button"
+                onClick={() => setRoomsLoadAttempt((attempt) => attempt + 1)}
+                className="px-4 py-2 rounded-lg bg-[#2596be] text-white font-bold"
+              >
+                إعادة تحميل الغرف
+              </button>
+            </div>
           ) : filteredRooms.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">لا توجد غرف مطابقة</div>
           ) : (
@@ -277,11 +305,11 @@ export default function RoomsPage() {
 
       {/* Room Entry Modal */}
       {joiningRoom && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setJoiningRoom(null)}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center overflow-y-auto p-3" onClick={() => setJoiningRoom(null)}>
           <form
             onSubmit={handleEnterRoom}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-sm max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-4 sm:p-5 space-y-4 shadow-2xl"
           >
             <h3 className="font-bold text-base text-center">{joiningRoom.title}</h3>
             <div className="flex rounded-lg bg-slate-100 dark:bg-slate-800 p-1 text-xs font-bold">
@@ -307,23 +335,25 @@ export default function RoomsPage() {
 
             <div className="space-y-1.5">
               <p className="text-xs font-bold text-slate-600 dark:text-slate-300">اختار صورتك</p>
-              <div className="grid grid-cols-5 gap-2">
-                {AVATAR_ASSETS.map((_, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    onClick={() => chooseAvatar(index)}
-                    aria-label={`اختيار الصورة ${index + 1}`}
-                    aria-pressed={avatarIndex === index}
-                    className={`h-12 rounded-lg border flex items-center justify-center transition ${
-                      avatarIndex === index
-                        ? 'border-[#2596be] bg-[#2596be]/15 ring-2 ring-[#2596be]/40'
-                        : 'border-slate-300 dark:border-slate-700 hover:border-[#2596be]'
-                    }`}
-                  >
-                    {renderAvatar(index, 'size-8')}
-                  </button>
-                ))}
+              <div className="avatar-picker-scroll max-h-36 sm:max-h-40 overflow-y-scroll overscroll-contain rounded-lg border border-slate-300 dark:border-slate-700 p-2">
+                <div className="grid grid-cols-5 gap-2">
+                  {AVATAR_ASSETS.map((_, index) => (
+                    <button
+                      key={index}
+                      type="button"
+                      onClick={() => chooseAvatar(index)}
+                      aria-label={`اختيار الصورة ${index + 1}`}
+                      aria-pressed={avatarIndex === index}
+                      className={`h-12 rounded-lg border flex items-center justify-center transition ${
+                        avatarIndex === index
+                          ? 'border-[#2596be] bg-[#2596be]/15 ring-2 ring-[#2596be]/40'
+                          : 'border-slate-300 dark:border-slate-700 hover:border-[#2596be]'
+                      }`}
+                    >
+                      {renderAvatar(index, 'size-8')}
+                    </button>
+                  ))}
+                </div>
               </div>
               <p className="text-[10px] text-slate-500">اختيارك محفوظ على هذا الجهاز ويُستخدم تلقائياً للزائر. لو اخترت صورة مختلفة لملف مسجل، تُحفظ في الملف أيضاً.</p>
             </div>

@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma/prisma.service';
 import * as bcrypt from 'bcryptjs';
 import { v4 as uuidv4 } from 'uuid';
+import { AVATAR_COUNT } from '../common/avatar.constants';
 
 @Injectable()
 export class AuthService {
@@ -54,7 +55,7 @@ export class AuthService {
         passwordHash,
         globalRole: 'USER',
         nameBadge: 'NONE',
-        avatarIndex: Number.isInteger(requestedAvatarIndex) && requestedAvatarIndex! >= 0 && requestedAvatarIndex! < 10
+        avatarIndex: Number.isInteger(requestedAvatarIndex) && requestedAvatarIndex! >= 0 && requestedAvatarIndex! < AVATAR_COUNT
           ? requestedAvatarIndex!
           : 0,
       },
