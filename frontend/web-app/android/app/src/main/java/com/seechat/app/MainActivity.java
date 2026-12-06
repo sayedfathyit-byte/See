@@ -1,6 +1,7 @@
 package com.seechat.app;
 
 import android.os.Bundle;
+import android.media.AudioManager;
 import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
 
@@ -12,5 +13,6 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SeeRoomKeepAlivePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
     }
 }

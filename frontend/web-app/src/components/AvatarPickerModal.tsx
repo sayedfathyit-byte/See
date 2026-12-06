@@ -9,6 +9,9 @@ export const AVATAR_ASSETS = [
   '/assets/star-favourite-C-GDXBkW.png',
   '/assets/music-Du8GnoDh.png',
   '/assets/coffee-2-CJwa133V.png',
+  '/assets/rabbit-2-AAyJHtdc.png',
+  '/assets/wounded-heart-EkJqgOWM.png',
+  '/assets/star-226TBMtt.png',
 ];
 
 export const PROFILE_BADGE_ICONS: Record<string, { icon: string; label: string }> = {
