@@ -35,6 +35,7 @@ import { RoomChatMessages } from '../components/room/RoomChatMessages';
 import { MemberContextMenu } from '../components/room/MemberContextMenu';
 import { BroadcastModal, CoinTransferModal, RankModal, VoteModal } from '../components/room/RoomModals';
 import { setSpeakerphoneRoute } from '../native/SeeAudio';
+import { setRoomKeepAlive } from '../native/SeeRoomKeepAlive';
 import { Capacitor } from '@capacitor/core';
 
 const COMPOSER_SETTINGS_KEY = 'seechat:composerSettings';
@@ -325,6 +326,7 @@ export default function RoomPage() {
       timeout: 20000,
     });
     socketRef.current = socket;
+    setRoomKeepAlive({ active: true });
 
     socket.on('connect', () => {
       roomJoinedRef.current = false;
@@ -349,6 +351,7 @@ export default function RoomPage() {
         console.warn(`[SEEChat] Ignored ${p.eventName || 'room'} request before room membership was confirmed.`);
         return;
       }
+      if (p.code === 'ROOM_JOIN_FAILED') setRoomKeepAlive({ active: false });
       setError(p.message || 'تعذر دخول الغرفة');
     });
     socket.on('Error', (p: { message: string }) => alert(p.message));
@@ -356,6 +359,7 @@ export default function RoomPage() {
     socket.on('RoomJoined', ({ roomId: joinedRoomId, participant }: any) => {
       if (joinedRoomId !== roomId || !participant) return;
       roomJoinedRef.current = true;
+      setRoomKeepAlive({ active: true });
       setError('');
       emitRoomEvent('SetPmPrivacy', { pmPrivacy: userSettingsRef.current.pmPrivacy });
       setParticipants((prev) => (prev.some((x) => x.userId === participant.userId) ? prev.map((x) => (x.userId === participant.userId ? participant : x)) : [...prev, participant]));
@@ -435,6 +439,7 @@ export default function RoomPage() {
       if (userId === user?.id && localAudioTrackRef.current) {
         localAudioTrackRef.current.mute().catch(() => {});
         setMicEnabled(false);
+        setRoomKeepAlive({ active: true, voiceActive: voiceConnectedRef.current, microphoneActive: false });
       }
       if (name) pushSystemEvent('micTaken', name, byName);
     });
@@ -475,6 +480,7 @@ export default function RoomPage() {
       setParticipants((prev) => prev.map((p) => ({ ...p, hasMic: false, micExpiresAt: null })));
       if (localAudioTrackRef.current) localAudioTrackRef.current.mute().catch(() => {});
       setMicEnabled(false);
+      setRoomKeepAlive({ active: true, voiceActive: voiceConnectedRef.current, microphoneActive: false });
     });
     socket.on('ParticipantMuted', ({ userId, isMuted, byName }: any) => {
       const target = participantsRef.current.find((p) => p.userId === userId);
@@ -484,6 +490,8 @@ export default function RoomPage() {
     });
 
     socket.on('Kicked', ({ byName }: any = {}) => {
+      roomJoinedRef.current = false;
+      setRoomKeepAlive({ active: false });
       socket.disconnect();
       setRoomNotice({ title: 'تم طردك من الغرفة', message: byName ? `بواسطة ${byName}. يمكنك العودة إلى قائمة الغرف.` : 'يمكنك العودة إلى قائمة الغرف.' });
     });
@@ -501,6 +509,8 @@ export default function RoomPage() {
 
     socket.on('ParticipantBanned', ({ userId, reason, byName }: any) => {
       if (userId === user?.id) {
+        roomJoinedRef.current = false;
+        setRoomKeepAlive({ active: false });
         socket.disconnect();
         setRoomNotice({ title: 'تم حظرك من الغرفة', message: reason || 'لا يمكنك دخول هذه الغرفة حتى ينتهي الحظر.' });
       } else {
@@ -516,6 +526,7 @@ export default function RoomPage() {
       if (userId === user?.id && Array.isArray(restrictions) && restrictions.includes('MIC')) {
         localAudioTrackRef.current?.mute().catch(() => {});
         setMicEnabled(false);
+        setRoomKeepAlive({ active: true, voiceActive: voiceConnectedRef.current, microphoneActive: false });
       }
     });
     socket.on('ModerationWarning', ({ message, byName }: { message: string; byName?: string }) => {
@@ -595,6 +606,7 @@ export default function RoomPage() {
       window.removeEventListener('pageshow', reconnectIfDisconnected);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (wasRoomJoined && socket.connected) socket.emit('LeaveRoom', { roomId });
+      setRoomKeepAlive({ active: false });
       socket.disconnect();
       if (lkRoomRef.current) lkRoomRef.current.disconnect();
       localAudioTrackRef.current?.stop();
@@ -697,6 +709,7 @@ export default function RoomPage() {
         lkRoom.on(RoomEvent.Disconnected, () => {
           setVoiceConnected(false);
           setMicEnabled(false);
+          setRoomKeepAlive({ active: roomJoinedRef.current, voiceActive: false, microphoneActive: false });
           setAudioPlaybackBlocked(false);
           setAudioRouteWarning('');
           localAudioTrackRef.current?.stop();
@@ -736,6 +749,7 @@ export default function RoomPage() {
         pendingRoom = null;
         setVoiceConnected(true);
         setMicEnabled(Boolean(audioTrack));
+        setRoomKeepAlive({ active: true, voiceActive: true, microphoneActive: Boolean(audioTrack) });
       } catch (error: any) {
         pendingAudioTrack?.stop();
         pendingRoom?.disconnect();
@@ -774,6 +788,7 @@ export default function RoomPage() {
         await lkRoomRef.current.localParticipant.setMicrophoneEnabled(next);
       }
       setMicEnabled(next);
+      setRoomKeepAlive({ active: true, voiceActive: true, microphoneActive: next });
       if (!next) emitRoomEvent('RevokeMic');
     }
   };

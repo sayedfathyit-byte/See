@@ -24,6 +24,18 @@ interface ConnectedClient {
   roomId?: string;
 }
 
+interface RoomDisconnectContext {
+  roomId: string;
+  userId: string;
+  ip: string;
+  deviceId: string;
+}
+
+interface PendingRoomDisconnect extends RoomDisconnectContext {
+  expiresAt: number;
+  timer: NodeJS.Timeout;
+}
+
 @WebSocketGateway({
   cors: {
     origin: process.env.CORS_ORIGINS
@@ -43,6 +55,8 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   private userSockets = new Map<string, Set<string>>();
   private eventTimes = new Map<string, number[]>();
   private pmPrivacy = new Map<string, string>();
+  private pendingRoomDisconnects = new Map<string, PendingRoomDisconnect>();
+  private readonly roomReconnectGraceMs = 2 * 60 * 1000;
   private readonly roomScopedEvents = new Set([
     'SendMessage', 'SendPrivateMessage', 'SetTyping', 'RaiseHand', 'LowerHand',
     'GrantMic', 'RevokeMic', 'ExtendMicTime', 'ResetMicTime', 'ToggleUnlimitedMic', 'MicClear',
@@ -169,14 +183,65 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
       if (sockets.size === 0) this.userSockets.delete(info.userId);
     }
     if (info.roomId && !this.hasOtherSocketInRoom(info.userId, info.roomId)) {
-      const leftRoomId = info.roomId;
-      info.roomId = undefined;
-      this.micQueue.clearMicTimer(leftRoomId, info.userId);
-      await this.voiceService.removeParticipant(leftRoomId, info.userId);
-      await this.chatService.logRoomPresence(leftRoomId, info.userId, 'ROOM_LEAVE', info.ip, info.deviceId);
-      await this.chatService.leaveRoom(leftRoomId, info.userId);
-      this.server.to(leftRoomId).emit('ParticipantLeft', { roomId: leftRoomId, userId: info.userId });
-      await this.micQueue.broadcastQueue(this.server, leftRoomId);
+      this.scheduleRoomDisconnectCleanup({
+        roomId: info.roomId,
+        userId: info.userId,
+        ip: info.ip,
+        deviceId: info.deviceId,
+      });
+    }
+  }
+
+  private roomDisconnectKey(roomId: string, userId: string): string {
+    return JSON.stringify([roomId, userId]);
+  }
+
+  private takePendingRoomDisconnect(roomId: string, userId: string): PendingRoomDisconnect | null {
+    const key = this.roomDisconnectKey(roomId, userId);
+    const pending = this.pendingRoomDisconnects.get(key);
+    if (!pending) return null;
+    clearTimeout(pending.timer);
+    this.pendingRoomDisconnects.delete(key);
+    return pending;
+  }
+
+  private scheduleRoomDisconnectCleanup(context: RoomDisconnectContext, expiresAt = Date.now() + this.roomReconnectGraceMs) {
+    const key = this.roomDisconnectKey(context.roomId, context.userId);
+    const existing = this.pendingRoomDisconnects.get(key);
+    if (existing) clearTimeout(existing.timer);
+
+    const timer = setTimeout(() => {
+      const pending = this.pendingRoomDisconnects.get(key);
+      if (!pending || pending.timer !== timer) return;
+      this.pendingRoomDisconnects.delete(key);
+      void this.finalizeRoomDisconnect(pending);
+    }, Math.max(0, expiresAt - Date.now()));
+    timer.unref?.();
+    this.pendingRoomDisconnects.set(key, { ...context, expiresAt, timer });
+  }
+
+  private async finalizeRoomDisconnect(context: RoomDisconnectContext) {
+    if (this.hasOtherSocketInRoom(context.userId, context.roomId)) return;
+    try {
+      this.micQueue.clearMicTimer(context.roomId, context.userId);
+      await this.voiceService.removeParticipant(context.roomId, context.userId);
+      await this.chatService.logRoomPresence(context.roomId, context.userId, 'ROOM_LEAVE', context.ip, context.deviceId);
+      await this.chatService.leaveRoom(context.roomId, context.userId);
+      this.server.to(context.roomId).emit('ParticipantLeft', { roomId: context.roomId, userId: context.userId });
+      await this.micQueue.broadcastQueue(this.server, context.roomId);
+    } catch (error) {
+      console.error('[ChatGateway] Failed to finalize a disconnected room participant', context.roomId, context.userId, error);
+    }
+  }
+
+  private async finalizeOtherPendingRooms(userId: string, currentRoomId: string) {
+    const pendingEntries = Array.from(this.pendingRoomDisconnects.entries()).filter(
+      ([, pending]) => pending.userId === userId && pending.roomId !== currentRoomId,
+    );
+    for (const [key, pending] of pendingEntries) {
+      clearTimeout(pending.timer);
+      this.pendingRoomDisconnects.delete(key);
+      await this.finalizeRoomDisconnect(pending);
     }
   }
 
@@ -197,6 +262,7 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
       client.emit('RoomError', { code: 'ROOM_JOIN_FAILED', message: 'تعذر بدء اتصال الغرفة. حاول الدخول مرة أخرى.' });
       return;
     }
+    let pendingResume: PendingRoomDisconnect | null = null;
     try {
       if (info.roomId && info.roomId !== data.roomId) {
         client.leave(info.roomId);
@@ -209,15 +275,20 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
         }
         info.roomId = undefined;
       }
+      pendingResume = this.takePendingRoomDisconnect(data.roomId, info.userId);
       const participant = await this.chatService.joinRoom(data.roomId, info.userId, data.password, info.ip, info.deviceId);
       info.roomId = data.roomId;
       client.join(data.roomId);
-      await this.chatService.logRoomPresence(data.roomId, info.userId, 'ROOM_ENTER', info.ip, info.deviceId);
+      await this.finalizeOtherPendingRooms(info.userId, data.roomId);
+      if (!pendingResume) {
+        await this.chatService.logRoomPresence(data.roomId, info.userId, 'ROOM_ENTER', info.ip, info.deviceId);
+      }
       client.emit('RoomJoined', { roomId: data.roomId, participant });
-      client.to(data.roomId).emit('ParticipantJoined', { roomId: data.roomId, participant });
+      if (!pendingResume) client.to(data.roomId).emit('ParticipantJoined', { roomId: data.roomId, participant });
       const micState = await this.chatService.getMicQueueAndSpeakers(data.roomId);
       client.emit('MicQueueUpdated', { roomId: data.roomId, ...micState });
     } catch (err: any) {
+      if (pendingResume) this.scheduleRoomDisconnectCleanup(pendingResume, pendingResume.expiresAt);
       client.emit('RoomError', { code: 'ROOM_JOIN_FAILED', message: err.message || 'تعذر دخول الغرفة' });
     }
   }
@@ -229,12 +300,8 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     client.leave(data.roomId);
     info.roomId = undefined;
     if (this.hasOtherSocketInRoom(info.userId, data.roomId)) return;
-    this.micQueue.clearMicTimer(data.roomId, info.userId);
-    await this.voiceService.removeParticipant(data.roomId, info.userId);
-    await this.chatService.logRoomPresence(data.roomId, info.userId, 'ROOM_LEAVE', info.ip, info.deviceId);
-    await this.chatService.leaveRoom(data.roomId, info.userId);
-    this.server.to(data.roomId).emit('ParticipantLeft', { roomId: data.roomId, userId: info.userId });
-    await this.micQueue.broadcastQueue(this.server, data.roomId);
+    this.takePendingRoomDisconnect(data.roomId, info.userId);
+    await this.finalizeRoomDisconnect({ roomId: data.roomId, userId: info.userId, ip: info.ip, deviceId: info.deviceId });
   }
 
   private sanitizeStyle(style: any) {
