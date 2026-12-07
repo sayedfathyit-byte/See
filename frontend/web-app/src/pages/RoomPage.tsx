@@ -39,6 +39,7 @@ import { setRoomKeepAlive } from '../native/SeeRoomKeepAlive';
 import { Capacitor } from '@capacitor/core';
 import { loadComposerSettings, saveComposerSettings, type ComposerSettings } from '../data/composerSettings';
 import { showChatNotification } from '../native/AppNotifications';
+import { loadAppearanceSettings, type AppearanceSettings } from '../data/appearanceSettings';
 
 const AUDIO_OUTPUT_DEVICE_KEY = 'seechat:audioOutputDevice';
 
@@ -53,6 +54,7 @@ export default function RoomPage() {
     const initialRoom = (location.state as any)?.room;
     return initialRoom?.id === roomId ? initialRoom : null;
   });
+  const [appearanceSettings, setAppearanceSettings] = useState<AppearanceSettings>(loadAppearanceSettings);
   const [participants, setParticipants] = useState<any[]>([]);
   const [joining, setJoining] = useState(true);
   const [joiningMessage, setJoiningMessage] = useState('جاري الاتصال بالخادم...');
@@ -211,6 +213,12 @@ export default function RoomPage() {
     userSettingsRef.current = userSettings;
     applyLanguage(userSettings.language);
   }, [userSettings]);
+
+  useEffect(() => {
+    const refreshAppearance = () => setAppearanceSettings(loadAppearanceSettings());
+    window.addEventListener('seechat:appearance-updated', refreshAppearance);
+    return () => window.removeEventListener('seechat:appearance-updated', refreshAppearance);
+  }, []);
 
   useEffect(() => {
     saveComposerSettings(composerSettings);
@@ -966,10 +974,10 @@ export default function RoomPage() {
         top: 'var(--see-room-viewport-top, 0px)',
         paddingTop: 'env(safe-area-inset-top)',
         paddingBottom: 'env(safe-area-inset-bottom)',
-        ['--room-title' as any]: room?.titleColor || '#bcbfdc',
-        ['--room-font' as any]: room?.textColor || '#3e3e7b',
-        backgroundColor: room?.titleColor || undefined,
-        color: room?.textColor || undefined,
+        ['--room-title' as any]: appearanceSettings.theme === 'dark' ? '#0f172a' : room?.titleColor || '#bcbfdc',
+        ['--room-font' as any]: appearanceSettings.theme === 'dark' ? '#e2e8f0' : room?.textColor || '#3e3e7b',
+        backgroundColor: appearanceSettings.theme === 'dark' ? '#0f172a' : room?.titleColor || undefined,
+        color: appearanceSettings.theme === 'dark' ? '#e2e8f0' : room?.textColor || undefined,
       }}
     >
       {/* Mobile Header */}
@@ -1060,7 +1068,12 @@ export default function RoomPage() {
       <div
         dir="ltr"
         className="lg-body flex min-h-0 flex-1 gap-0 overflow-hidden"
-        style={{ backgroundColor: room?.backColor || undefined }}
+        style={{
+          backgroundColor: appearanceSettings.roomBackground ? 'transparent' : appearanceSettings.theme === 'dark' ? '#03111e' : room?.backColor || undefined,
+          backgroundImage: appearanceSettings.roomBackground ? `linear-gradient(rgba(8, 18, 30, 0.2), rgba(8, 18, 30, 0.2)), url("${appearanceSettings.roomBackground}")` : undefined,
+          backgroundSize: appearanceSettings.roomBackground ? 'cover' : undefined,
+          backgroundPosition: appearanceSettings.roomBackground ? 'center' : undefined,
+        }}
         onTouchStart={(e) => { (e.currentTarget as any)._swx = e.touches[0].clientX; }}
         onTouchEnd={(e) => {
           const sx = (e.currentTarget as any)._swx as number | undefined;

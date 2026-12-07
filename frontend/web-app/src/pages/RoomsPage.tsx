@@ -6,9 +6,12 @@ import { getFlagUrl } from '../data/flags';
 import { Lock, Search, Users, DoorOpen, Bold, Italic, Underline, Mail } from 'lucide-react';
 import { AVATAR_ASSETS, renderAvatar } from '../components/AvatarPickerModal';
 import { DEFAULT_COMPOSER_SETTINGS, loadComposerSettings, saveComposerSettings, type ComposerSettings } from '../data/composerSettings';
+import { loadUserSettings, type UserChatSettings } from '../components/UserSettingsModal';
+import { applyLanguage } from '../data/i18n';
 
 const FriendsModal = lazy(() => import('../components/FriendsModal').then((module) => ({ default: module.FriendsModal })));
 const ProfileModal = lazy(() => import('../components/ProfileModal').then((module) => ({ default: module.ProfileModal })));
+const UserSettingsModal = lazy(() => import('../components/UserSettingsModal').then((module) => ({ default: module.UserSettingsModal })));
 
 const AVATAR_PREFERENCE_KEY = 'seechat:preferredAvatar';
 
@@ -46,6 +49,8 @@ export default function RoomsPage() {
   const [showFriends, setShowFriends] = useState(false);
   const [friendRequestsCount, setFriendRequestsCount] = useState(0);
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
+  const [showUserSettings, setShowUserSettings] = useState(false);
+  const [userSettings, setUserSettings] = useState<UserChatSettings>(loadUserSettings);
 
   const isProfileOwner = Boolean(user && ((user.nameBadge && user.nameBadge !== 'NONE') || user.globalRole === 'SUPER_ADMIN'));
 
@@ -207,6 +212,7 @@ export default function RoomsPage() {
           <button type="button" onClick={() => navigate('/contact')} className="rounded bg-white/20 px-2.5 py-1 font-bold hover:bg-white/30 flex items-center gap-1.5">
             <Mail className="h-3.5 w-3.5" /><span>اتصل بنا</span>
           </button>
+          <button type="button" onClick={() => setShowUserSettings(true)} className="rounded bg-white/20 px-2.5 py-1 font-bold hover:bg-white/30">الإعدادات</button>
         </div>
       </header>
 
@@ -445,6 +451,16 @@ export default function RoomsPage() {
       {profileUserId && (
         <Suspense fallback={null}>
           <ProfileModal userId={profileUserId} onClose={() => setProfileUserId(null)} />
+        </Suspense>
+      )}
+
+      {showUserSettings && (
+        <Suspense fallback={null}>
+          <UserSettingsModal
+            initial={userSettings}
+            onClose={() => setShowUserSettings(false)}
+            onSave={(next) => { setUserSettings(next); applyLanguage(next.language); }}
+          />
         </Suspense>
       )}
     </div>

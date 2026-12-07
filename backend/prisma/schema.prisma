@@ -84,6 +84,15 @@ model User {
   @@map("users")
 }
 
+model StoredUpload {
+  id          String   @id @default(cuid())
+  contentType String   @map("content_type")
+  data        Bytes
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("stored_uploads")
+}
+
 model Room {
   id                  String   @id @default(uuid())
   title               String
