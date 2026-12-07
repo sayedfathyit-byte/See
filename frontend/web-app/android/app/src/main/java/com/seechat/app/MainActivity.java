@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SeeAudioPlugin.class);
         registerPlugin(SeeRoomKeepAlivePlugin.class);
         registerPlugin(SeeAppPermissionsPlugin.class);
+        registerPlugin(SeeSavedAccountsPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);

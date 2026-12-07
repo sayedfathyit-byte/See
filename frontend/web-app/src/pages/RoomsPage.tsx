@@ -3,10 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getFlagUrl } from '../data/flags';
-import { Lock, Search, Users, DoorOpen, ChevronDown, Mail } from 'lucide-react';
+import { Lock, Search, Users, DoorOpen, ChevronDown, Mail, Save, Trash2 } from 'lucide-react';
 import { AVATAR_ASSETS, renderAvatar } from '../components/AvatarPickerModal';
 import { loadUserSettings, type UserChatSettings } from '../components/UserSettingsModal';
 import { applyLanguage } from '../data/i18n';
+import { loadSavedAccounts, storeSavedAccounts, type SavedAccount } from '../native/SavedAccounts';
 
 const FriendsModal = lazy(() => import('../components/FriendsModal').then((module) => ({ default: module.FriendsModal })));
 const ProfileModal = lazy(() => import('../components/ProfileModal').then((module) => ({ default: module.ProfileModal })));
@@ -42,8 +43,12 @@ export default function RoomsPage() {
   const [avatarIndex, setAvatarIndex] = useState(loadPreferredAvatar);
   const [avatarChangedForEntry, setAvatarChangedForEntry] = useState(false);
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  const [showSavedAccounts, setShowSavedAccounts] = useState(false);
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>([]);
+  const [savingAccount, setSavingAccount] = useState(false);
   const [roomPassword, setRoomPassword] = useState('');
   const [entryError, setEntryError] = useState('');
+  const [entrySuccess, setEntrySuccess] = useState('');
   const [entryLoading, setEntryLoading] = useState(false);
   const [showFriends, setShowFriends] = useState(false);
   const [friendRequestsCount, setFriendRequestsCount] = useState(0);
@@ -85,12 +90,14 @@ export default function RoomsPage() {
   const openEntry = (room: any) => {
     setJoiningRoom(room);
     setEntryError('');
+    setEntrySuccess('');
     setAvatarChangedForEntry(false);
     setUsername('');
     setPassword('');
     setRoomPassword('');
     setNickname(user?.displayName || '');
     setShowAvatarPicker(false);
+    setShowSavedAccounts(false);
     const signedInMember = Boolean(user && !user.username.startsWith('guest_'));
     const savedAvatarIndex = Number(user?.avatarIndex);
     setAvatarIndex(signedInMember && Number.isInteger(savedAvatarIndex) && savedAvatarIndex >= 0 && savedAvatarIndex < AVATAR_ASSETS.length
@@ -98,6 +105,17 @@ export default function RoomsPage() {
       : loadPreferredAvatar());
     setEntryMode(signedInMember ? 'member' : 'guest');
   };
+
+  useEffect(() => {
+    if (!joiningRoom) return;
+    let active = true;
+    loadSavedAccounts().then((accounts) => {
+      if (active) setSavedAccounts(accounts);
+    }).catch((error) => {
+      if (active) setEntryError(error?.message || 'تعذر تحميل الأسماء المحفوظة');
+    });
+    return () => { active = false; };
+  }, [joiningRoom?.id]);
 
   const chooseAvatar = (index: number) => {
     setAvatarIndex(index);
@@ -123,6 +141,7 @@ export default function RoomsPage() {
     e.preventDefault();
     if (!joiningRoom) return;
     setEntryError('');
+    setEntrySuccess('');
     setEntryLoading(true);
     try {
       if (entryMode === 'guest') {
@@ -155,6 +174,77 @@ export default function RoomsPage() {
       setEntryError(err.response?.data?.message || 'تعذر تسجيل الدخول');
     } finally {
       setEntryLoading(false);
+    }
+  };
+
+  const saveCurrentAccount = async () => {
+    setEntrySuccess('');
+    let account: SavedAccount;
+    if (entryMode === 'guest') {
+      const name = nickname.trim();
+      if (!name) { setEntryError('اكتب اسم الزائر أولاً ثم احفظه'); return; }
+      account = { id: '', mode: 'guest', name, avatarIndex, updatedAt: Date.now() };
+    } else if (entryMode === 'member') {
+      const cleanUsername = username.trim();
+      if (!cleanUsername || !password) {
+        setEntryError('لحفظ ملف تلقائي، أدخل اسم المستخدم وكلمة مرور الملف');
+        return;
+      }
+      account = {
+        id: '', mode: 'member', name: user?.username === cleanUsername ? user.displayName : cleanUsername,
+        username: cleanUsername, password, avatarIndex, updatedAt: Date.now(),
+      };
+    } else {
+      setEntryError('حفظ حساب الروت غير متاح؛ بياناته مرتبطة بالغرفة');
+      return;
+    }
+
+    setSavingAccount(true);
+    setEntryError('');
+    try {
+      const identity = account.mode === 'member' ? account.username!.toLowerCase() : account.name.toLowerCase();
+      const existing = savedAccounts.find((item) => item.mode === account.mode &&
+        (item.mode === 'member' ? item.username?.toLowerCase() : item.name.toLowerCase()) === identity);
+      const next = [
+        { ...account, id: existing?.id || (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`) },
+        ...savedAccounts.filter((item) => item.id !== existing?.id),
+      ].slice(0, 30);
+      await storeSavedAccounts(next);
+      setSavedAccounts(next);
+      setEntrySuccess('تم حفظ بيانات الدخول على هذا الجهاز');
+    } catch (error: any) {
+      setEntryError(error?.message || 'تعذر حفظ بيانات الدخول بشكل آمن');
+    } finally {
+      setSavingAccount(false);
+    }
+  };
+
+  const selectSavedAccount = (account: SavedAccount) => {
+    setAvatarIndex(account.avatarIndex);
+    setAvatarChangedForEntry(true);
+    if (account.mode === 'guest') {
+      setEntryMode('guest');
+      setNickname(account.name);
+      setUsername('');
+      setPassword('');
+    } else {
+      setEntryMode('member');
+      setUsername(account.username || '');
+      setPassword(account.password || '');
+    }
+    setShowSavedAccounts(false);
+    setShowAvatarPicker(false);
+    setEntryError('');
+    setEntrySuccess('');
+  };
+
+  const deleteSavedAccount = async (id: string) => {
+    const next = savedAccounts.filter((account) => account.id !== id);
+    try {
+      await storeSavedAccounts(next);
+      setSavedAccounts(next);
+    } catch (error: any) {
+      setEntryError(error?.message || 'تعذر حذف الحساب المحفوظ');
     }
   };
 
@@ -349,6 +439,7 @@ export default function RoomsPage() {
             </div>
 
             {entryError && <div className="rounded-lg bg-rose-100 px-3 py-2 text-xs font-bold text-rose-700">{entryError}</div>}
+            {entrySuccess && <div className="rounded-lg bg-emerald-100 px-3 py-2 text-xs font-bold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{entrySuccess}</div>}
 
             <div className="space-y-2">
               <div className="relative flex items-stretch gap-2">
@@ -372,6 +463,40 @@ export default function RoomsPage() {
                         </button>
                       ))}
                     </div>
+                  </div>
+                )}
+              </div>
+              <div className="relative flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => { setShowSavedAccounts((value) => !value); setShowAvatarPicker(false); }}
+                  aria-expanded={showSavedAccounts}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <Save className="h-4 w-4" /> الأسماء المحفوظة
+                </button>
+                <span className="text-[10px] text-slate-500">{savedAccounts.length} حساب</span>
+                {showSavedAccounts && (
+                  <div className="absolute right-0 top-[calc(100%+0.4rem)] z-[80] w-full max-h-60 overflow-y-auto rounded-xl border border-slate-300 bg-white p-2 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+                    <button type="button" disabled={savingAccount} onClick={saveCurrentAccount} className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg bg-[#2596be] px-3 py-2 text-xs font-bold text-white disabled:opacity-60">
+                      <Save className="h-3.5 w-3.5" />{savingAccount ? 'جاري الحفظ...' : 'حفظ بيانات الدخول الحالية'}
+                    </button>
+                    {savedAccounts.length === 0 ? (
+                      <p className="py-3 text-center text-xs text-slate-500">لا توجد أسماء محفوظة بعد</p>
+                    ) : savedAccounts.map((account) => (
+                      <div key={account.id} className="mb-1 flex items-center gap-2 rounded-lg border border-slate-200 p-1.5 dark:border-slate-700">
+                        <button type="button" onClick={() => selectSavedAccount(account)} className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 text-right hover:bg-slate-100 dark:hover:bg-slate-800">
+                          {renderAvatar(account.avatarIndex, 'size-8 shrink-0')}
+                          <span className="min-w-0 flex-1 truncate text-xs font-bold">{account.name}</span>
+                          <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${account.mode === 'guest' ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}`}>
+                            {account.mode === 'guest' ? 'زائر' : 'ملف'}
+                          </span>
+                        </button>
+                        <button type="button" onClick={() => deleteSavedAccount(account.id)} aria-label={`حذف ${account.name}`} className="rounded p-1.5 text-slate-500 hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-900/30">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
