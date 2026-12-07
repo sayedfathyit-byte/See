@@ -9,6 +9,8 @@ interface RoomChatMessagesProps {
   activeTab: string;
   welcomeDismissed: boolean;
   room: any;
+  roomBackground?: string;
+  darkMode?: boolean;
   user: any;
   messages: any[];
   participants: any[];
@@ -25,6 +27,8 @@ export function RoomChatMessages({
   activeTab,
   welcomeDismissed,
   room,
+  roomBackground = '',
+  darkMode = false,
   user,
   messages,
   participants,
@@ -37,7 +41,14 @@ export function RoomChatMessages({
   onReport,
 }: RoomChatMessagesProps) {
   return (
-    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain bg-white dark:bg-slate-900 pb-2 text-sm">
+    <div
+      className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain bg-white dark:bg-slate-900 pb-2 text-sm"
+      style={roomBackground ? {
+        backgroundImage: `linear-gradient(rgba(${darkMode ? '3, 17, 30' : '255, 255, 255'}, .18), rgba(${darkMode ? '3, 17, 30' : '255, 255, 255'}, .18)), url("${roomBackground}")`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+      } : undefined}
+    >
       {activeTab === 'public' ? (
         <>
           {!welcomeDismissed && (
@@ -78,8 +89,14 @@ export function RoomChatMessages({
                 );
               }
 
-              if (ignoredUsers.has(msg.senderId)) return null;
-              const senderParticipant = participants.find((p) => p.userId === msg.senderId);
+              const senderId = msg.senderId || msg.userId || msg.sender?.id;
+              if (senderId && ignoredUsers.has(senderId)) return null;
+              const senderParticipant = participants.find((p) => p.userId === senderId);
+              const senderAvatarIndex = senderParticipant?.user?.avatarIndex
+                ?? (senderId === user?.id ? user?.avatarIndex : undefined)
+                ?? msg.sender?.avatarIndex
+                ?? 0;
+              const senderPhotoUrl = senderParticipant?.user?.photoUrl || msg.sender?.photoUrl;
               const senderRank = senderParticipant?.rank || 'GUEST';
               const rankInfo = RANK_INFO[senderRank] || RANK_INFO.GUEST;
               const senderName = msg.sender?.displayName || msg.sender?.username || '—';
@@ -91,11 +108,11 @@ export function RoomChatMessages({
                   <span aria-hidden className="w-1 shrink-0" style={{ backgroundColor: senderColor }} />
                   {!room?.disableAvatars && (
                     <div className="px-1.5 py-1 shrink-0 flex items-start">
-                      {resolveMediaUrl(senderParticipant?.user?.photoUrl || msg.sender?.photoUrl) ? (
-                        <img src={resolveMediaUrl(senderParticipant?.user?.photoUrl || msg.sender?.photoUrl)} alt="" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} className="size-8 object-cover rounded-[3px] border border-black/15" />
+                      {resolveMediaUrl(senderPhotoUrl) ? (
+                        <img src={resolveMediaUrl(senderPhotoUrl)} alt="" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} className="size-8 object-cover rounded-[3px] border border-black/15" />
                       ) : (
                         <div className="size-8 rounded-[3px] border border-black/15 bg-slate-100 dark:bg-slate-800 flex items-center justify-center overflow-hidden">
-                          {renderAvatar(msg.sender?.avatarIndex ?? 0, 'size-7')}
+                          {renderAvatar(senderAvatarIndex, 'size-7')}
                         </div>
                       )}
                     </div>
@@ -106,12 +123,12 @@ export function RoomChatMessages({
                         <bdi className="min-w-0 truncate text-[13px] font-bold" style={{ color: senderColor }}>{senderName}</bdi>
                       </div>
                       <span className="shrink-0 flex items-center gap-1">
-                        {msg.userId !== user?.id && msg.senderId !== user?.id && (
+                        {senderId !== user?.id && (
                           <button
                             type="button"
                             title="إبلاغ ذكي عن هذه الرسالة"
                             onClick={() => {
-                              const targetUid = msg.userId || msg.senderId;
+                              const targetUid = senderId;
                               const idx = messages.findIndex((x) => x.id === msg.id);
                               const ctx = messages
                                 .slice(Math.max(0, idx - 5), idx)
@@ -134,7 +151,7 @@ export function RoomChatMessages({
                             <Flag className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {(hasDeletePerm || msg.senderId === user?.id) && (
+                        {(hasDeletePerm || senderId === user?.id) && (
                           <button type="button" onClick={() => onDeleteMessage(msg.id)} className="opacity-0 group-hover:opacity-100 text-rose-500 p-0.5"><Trash2 className="w-3.5 h-3.5" /></button>
                         )}
                         <time className="text-[11px] text-[#7a7a7a] tabular-nums">{timeStr}</time>

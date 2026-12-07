@@ -7,11 +7,10 @@ import { DEFAULT_RANK_PERMISSIONS } from '../data/permissions';
 import { useAuth } from '../context/AuthContext';
 import {
   X,
-  Bold,
-  Italic,
-  Underline,
   Volume2,
   Smile,
+  Mic,
+  MoreHorizontal,
   SlidersHorizontal,
   Users,
   MessageSquare,
@@ -65,6 +64,7 @@ export default function RoomPage() {
   const [composerSettings, setComposerSettings] = useState<ComposerSettings>(loadComposerSettings);
   const { textColor, fontSize, isBold, isItalic, isUnderline } = composerSettings;
   const [showSmileys, setShowSmileys] = useState(false);
+  const [showComposerTools, setShowComposerTools] = useState(false);
   const [paused, setPaused] = useState(false);
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
   const [myStatus, setMyStatus] = useState<'online' | 'busy' | 'away' | 'on_phone'>('online');
@@ -1068,12 +1068,7 @@ export default function RoomPage() {
       <div
         dir="ltr"
         className="lg-body flex min-h-0 flex-1 gap-0 overflow-hidden"
-        style={{
-          backgroundColor: appearanceSettings.roomBackground ? 'transparent' : appearanceSettings.theme === 'dark' ? '#03111e' : room?.backColor || undefined,
-          backgroundImage: appearanceSettings.roomBackground ? `linear-gradient(rgba(8, 18, 30, 0.2), rgba(8, 18, 30, 0.2)), url("${appearanceSettings.roomBackground}")` : undefined,
-          backgroundSize: appearanceSettings.roomBackground ? 'cover' : undefined,
-          backgroundPosition: appearanceSettings.roomBackground ? 'center' : undefined,
-        }}
+        style={{ backgroundColor: appearanceSettings.theme === 'dark' ? '#03111e' : room?.backColor || undefined }}
         onTouchStart={(e) => { (e.currentTarget as any)._swx = e.touches[0].clientX; }}
         onTouchEnd={(e) => {
           const sx = (e.currentTarget as any)._swx as number | undefined;
@@ -1203,6 +1198,8 @@ export default function RoomPage() {
             activeTab={activeTab}
             welcomeDismissed={welcomeDismissed}
             room={room}
+            roomBackground={appearanceSettings.roomBackground}
+            darkMode={appearanceSettings.theme === 'dark'}
             user={user}
             messages={messages}
             participants={participants}
@@ -1217,37 +1214,10 @@ export default function RoomPage() {
 
           {typingUsers.length > 0 && activeTab === 'public' && <div className="shrink-0 px-3 py-0.5 text-[11px] text-slate-500">{typingUsers.join('، ')} يكتب الآن...</div>}
 
-          <div className="lg-msgbar shrink-0 p-1.5 space-y-1.5 relative">
+          <div className="lg-msgbar shrink-0 p-1.5 relative">
             {showSmileys && <EmojiPicker onSelect={(code) => setText((prev) => prev + ` ${code} `)} onClose={() => setShowSmileys(false)} />}
-            <div className="flex items-center gap-1.5 px-1 overflow-x-auto">
-              <button type="button" onClick={() => setComposerSettings((prev) => ({ ...prev, isBold: !prev.isBold }))} className={`p-1 rounded ${isBold ? 'bg-[#2596be] text-white' : ''}`}><Bold className="w-3.5 h-3.5" /></button>
-              <button type="button" onClick={() => setComposerSettings((prev) => ({ ...prev, isItalic: !prev.isItalic }))} className={`p-1 rounded ${isItalic ? 'bg-[#2596be] text-white' : ''}`}><Italic className="w-3.5 h-3.5" /></button>
-              <button type="button" onClick={() => setComposerSettings((prev) => ({ ...prev, isUnderline: !prev.isUnderline }))} className={`p-1 rounded ${isUnderline ? 'bg-[#2596be] text-white' : ''}`}><Underline className="w-3.5 h-3.5" /></button>
-              <select value={fontSize} onChange={(e) => setComposerSettings((prev) => ({ ...prev, fontSize: Number(e.target.value) }))} className="bg-white dark:bg-slate-800 border rounded text-[11px] px-1">
-                {[12, 14, 16, 18, 20, 22].map((sz) => <option key={sz} value={sz}>{sz}px</option>)}
-              </select>
-              <input type="color" value={textColor} onChange={(e) => setComposerSettings((prev) => ({ ...prev, textColor: e.target.value }))} className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent" />
-              {room?.smileysEnabled !== false && (
-                <button type="button" onClick={() => setShowSmileys((s) => !s)} className="p-1 rounded hover:bg-black/10"><Smile className="w-4 h-4" /></button>
-              )}
-              <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" className="hidden" />
-              {(room?.allowPictures !== false || isMod) && (
-                <button type="button" disabled={myRestrictions.has('CHAT')} onClick={() => fileInputRef.current?.click()} className="p-1 rounded hover:bg-black/10 disabled:opacity-40">
-                  <img src="/assets/send-picture-BD6QXhNT.png" alt="صورة" className="w-4 h-4" />
-                </button>
-              )}
-              <button type="button" onClick={() => setPaused((p) => !p)} className={`p-1 rounded ${paused ? 'bg-amber-400' : ''}`}>
-                <img src="/assets/pause-chat-C6FiNIA8.png" alt="إيقاف" className="w-4 h-4" />
-              </button>
-              {hasPerm('CLEAR_CHAT') && (
-                <button type="button" onClick={() => emitRoomEvent('ClearChat')} className="p-1 rounded hover:bg-black/10">
-                  <img src="/assets/clear-broom-DzfORRFV.png" alt="مسح" className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
             {myRestrictions.size > 0 && (
-              <div role="status" className="rounded bg-amber-500/10 px-2 py-1 text-center text-xs font-bold text-amber-700 dark:text-amber-300">
+              <div role="status" className="mb-1.5 rounded bg-amber-500/10 px-2 py-1 text-center text-[11px] font-bold text-amber-700 dark:text-amber-300">
                 إيقاف في هذه الغرفة: {[
                   myRestrictions.has('CHAT') && 'الكتابة والصور',
                   myRestrictions.has('MIC') && 'التحدث بالمايك',
@@ -1255,7 +1225,23 @@ export default function RoomPage() {
                 ].filter(Boolean).join('، ')}
               </div>
             )}
-            <form onSubmit={sendMessage} className="flex items-center gap-1.5">
+            <form onSubmit={sendMessage} dir="ltr" className="flex min-w-0 items-center gap-1.5">
+              <button type="button" onClick={() => void toggleTalk()} disabled={myRestrictions.has('MIC')} aria-label={micEnabled ? 'إيقاف المايك' : 'فتح المايك'} aria-pressed={micEnabled} className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition ${micEnabled ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'} disabled:opacity-40`}>
+                <Mic className="h-5 w-5" />
+              </button>
+              <div className="relative shrink-0">
+                <button type="button" onClick={() => setShowComposerTools((value) => !value)} aria-label="أدوات الرسائل" aria-expanded={showComposerTools} className={`flex h-9 w-9 items-center justify-center rounded-full ${showComposerTools ? 'bg-slate-200 dark:bg-slate-700' : 'hover:bg-black/10'}`}>
+                  <MoreHorizontal className="h-5 w-5" />
+                </button>
+                {showComposerTools && (
+                  <div dir="rtl" className="absolute bottom-[calc(100%+0.45rem)] left-0 z-50 min-w-40 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                    <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" className="hidden" />
+                    {(room?.allowPictures !== false || isMod) && <button type="button" disabled={myRestrictions.has('CHAT')} onClick={() => { setShowComposerTools(false); fileInputRef.current?.click(); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-right text-xs hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"><img src="/assets/send-picture-BD6QXhNT.png" alt="" className="h-4 w-4" />إرسال صورة</button>}
+                    <button type="button" onClick={() => { setPaused((value) => !value); setShowComposerTools(false); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-right text-xs hover:bg-slate-100 dark:hover:bg-slate-800"><img src="/assets/pause-chat-C6FiNIA8.png" alt="" className="h-4 w-4" />{paused ? 'متابعة المحادثة' : 'إيقاف تحديث الرسائل'}</button>
+                    {hasPerm('CLEAR_CHAT') && <button type="button" onClick={() => { emitRoomEvent('ClearChat'); setShowComposerTools(false); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-right text-xs text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"><img src="/assets/clear-broom-DzfORRFV.png" alt="" className="h-4 w-4" />مسح محادثة الغرفة</button>}
+                  </div>
+                )}
+              </div>
               <input
                 type="text"
                 value={text}
@@ -1265,11 +1251,12 @@ export default function RoomPage() {
                 }}
                 placeholder={activeTab === 'public' ? 'اكتب رسالتك هنا...' : 'اكتب رسالة خاصة...'}
                 disabled={myRestrictions.has('CHAT')}
-                className="flex-1 bg-white dark:bg-slate-900 border border-slate-400 rounded px-3 py-1.5 text-sm text-black dark:text-white"
+                dir="auto"
+                className="h-10 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm text-black shadow-inner outline-none focus:border-[#2596be] focus:ring-2 focus:ring-[#2596be]/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
-              <button type="submit" disabled={myRestrictions.has('CHAT')} className="px-4 py-1.5 rounded bg-[#2596be] text-white text-xs font-bold flex items-center gap-1 disabled:opacity-40">
-                <img src="/assets/send-ktZL6SW6.png" alt="" className="w-4 h-4" />
-                <span>إرسال</span>
+              {room?.smileysEnabled !== false && <button type="button" onClick={() => setShowSmileys((value) => !value)} aria-label="الوجوه التعبيرية" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-amber-500 hover:bg-amber-500/10"><Smile className="h-5 w-5" /></button>}
+              <button type="submit" disabled={myRestrictions.has('CHAT')} aria-label="إرسال الرسالة" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#2596be] text-white shadow-sm hover:bg-sky-700 disabled:opacity-40">
+                <img src="/assets/send-ktZL6SW6.png" alt="" className="h-5 w-5" />
               </button>
             </form>
           </div>
@@ -1326,6 +1313,7 @@ export default function RoomPage() {
       {showUserSettings && (
         <UserSettingsModal
           initial={userSettings}
+          initialComposerSettings={composerSettings}
           onSave={(next) => {
             setUserSettings(next);
             applyLanguage(next.language);
@@ -1333,6 +1321,7 @@ export default function RoomPage() {
             api.put('/users/me/settings', { showOnlineRoomToFriends: next.showOnlineRoomToFriends }).catch(() => {});
           }}
           onClose={() => setShowUserSettings(false)}
+          onSaveComposerSettings={setComposerSettings}
         />
       )}
 

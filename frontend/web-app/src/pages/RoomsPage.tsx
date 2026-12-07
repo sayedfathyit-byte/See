@@ -3,9 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getFlagUrl } from '../data/flags';
-import { Lock, Search, Users, DoorOpen, Bold, Italic, Underline, Mail } from 'lucide-react';
+import { Lock, Search, Users, DoorOpen, ChevronDown, Mail } from 'lucide-react';
 import { AVATAR_ASSETS, renderAvatar } from '../components/AvatarPickerModal';
-import { DEFAULT_COMPOSER_SETTINGS, loadComposerSettings, saveComposerSettings, type ComposerSettings } from '../data/composerSettings';
 import { loadUserSettings, type UserChatSettings } from '../components/UserSettingsModal';
 import { applyLanguage } from '../data/i18n';
 
@@ -42,7 +41,7 @@ export default function RoomsPage() {
   const [password, setPassword] = useState('');
   const [avatarIndex, setAvatarIndex] = useState(loadPreferredAvatar);
   const [avatarChangedForEntry, setAvatarChangedForEntry] = useState(false);
-  const [entryComposerSettings, setEntryComposerSettings] = useState<ComposerSettings>(loadComposerSettings);
+  const [showAvatarPicker, setShowAvatarPicker] = useState(false);
   const [roomPassword, setRoomPassword] = useState('');
   const [entryError, setEntryError] = useState('');
   const [entryLoading, setEntryLoading] = useState(false);
@@ -91,21 +90,19 @@ export default function RoomsPage() {
     setPassword('');
     setRoomPassword('');
     setNickname(user?.displayName || '');
-    setEntryMode(user && !user.username.startsWith('guest_') ? 'member' : 'guest');
-    setEntryComposerSettings(loadComposerSettings());
-  };
-
-  const updateEntryComposerSettings = (patch: Partial<ComposerSettings>) => {
-    setEntryComposerSettings((previous) => {
-      const next = { ...previous, ...patch };
-      saveComposerSettings(next);
-      return next;
-    });
+    setShowAvatarPicker(false);
+    const signedInMember = Boolean(user && !user.username.startsWith('guest_'));
+    const savedAvatarIndex = Number(user?.avatarIndex);
+    setAvatarIndex(signedInMember && Number.isInteger(savedAvatarIndex) && savedAvatarIndex >= 0 && savedAvatarIndex < AVATAR_ASSETS.length
+      ? savedAvatarIndex
+      : loadPreferredAvatar());
+    setEntryMode(signedInMember ? 'member' : 'guest');
   };
 
   const chooseAvatar = (index: number) => {
     setAvatarIndex(index);
     setAvatarChangedForEntry(true);
+    setShowAvatarPicker(false);
     try {
       localStorage.setItem(AVATAR_PREFERENCE_KEY, String(index));
     } catch {}
@@ -329,7 +326,7 @@ export default function RoomsPage() {
           <form
             onSubmit={handleEnterRoom}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-4 sm:p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-[360px] max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-2xl p-4 space-y-3 shadow-2xl"
           >
             <h3 className="font-bold text-base text-center">{joiningRoom.title}</h3>
             <div className="flex rounded-lg bg-slate-100 dark:bg-slate-800 p-1 text-xs font-bold">
@@ -351,68 +348,38 @@ export default function RoomsPage() {
               ))}
             </div>
 
-            {entryError && <div className="p-2 rounded bg-rose-100 text-rose-700 text-xs font-bold">{entryError}</div>}
+            {entryError && <div className="rounded-lg bg-rose-100 px-3 py-2 text-xs font-bold text-rose-700">{entryError}</div>}
 
-            <div className="space-y-1.5">
-              <p className="text-xs font-bold text-slate-600 dark:text-slate-300">اختار صورتك</p>
-              <div className="avatar-picker-scroll max-h-36 sm:max-h-40 overflow-y-scroll overscroll-contain rounded-lg border border-slate-300 dark:border-slate-700 p-2">
-                <div className="grid grid-cols-5 gap-2">
-                  {AVATAR_ASSETS.map((_, index) => (
-                    <button
-                      key={index}
-                      type="button"
-                      onClick={() => chooseAvatar(index)}
-                      aria-label={`اختيار الصورة ${index + 1}`}
-                      aria-pressed={avatarIndex === index}
-                      className={`h-12 rounded-lg border flex items-center justify-center transition ${
-                        avatarIndex === index
-                          ? 'border-[#2596be] bg-[#2596be]/15 ring-2 ring-[#2596be]/40'
-                          : 'border-slate-300 dark:border-slate-700 hover:border-[#2596be]'
-                      }`}
-                    >
-                      {renderAvatar(index, 'size-8')}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <p className="text-[10px] text-slate-500">اختيارك محفوظ على هذا الجهاز ويُستخدم تلقائياً للزائر. لو اخترت صورة مختلفة لملف مسجل، تُحفظ في الملف أيضاً.</p>
-            </div>
-
-            <div className="space-y-2 rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
-              <p className="text-xs font-bold text-slate-700 dark:text-slate-200">إعداد شكل الخط قبل الدخول</p>
-              <div className="flex items-center gap-2">
-                <select aria-label="حجم الخط" value={entryComposerSettings.fontSize} onChange={(e) => updateEntryComposerSettings({ fontSize: Number(e.target.value) })} className="h-8 flex-1 rounded border bg-white px-2 text-xs dark:bg-slate-800">
-                  {[12, 14, 16, 18, 20, 22].map((size) => <option key={size} value={size}>{size}px</option>)}
-                </select>
-                <label className="flex items-center gap-1 text-[11px] font-semibold">اللون<input aria-label="لون الخط" type="color" value={entryComposerSettings.textColor} onChange={(e) => updateEntryComposerSettings({ textColor: e.target.value })} className="h-8 w-9 cursor-pointer rounded border-0 bg-transparent" /></label>
-                <button type="button" aria-label="عريض" aria-pressed={entryComposerSettings.isBold} onClick={() => updateEntryComposerSettings({ isBold: !entryComposerSettings.isBold })} className={`rounded p-2 ${entryComposerSettings.isBold ? 'bg-[#2596be] text-white' : 'bg-slate-100 dark:bg-slate-800'}`}><Bold className="h-4 w-4" /></button>
-                <button type="button" aria-label="مائل" aria-pressed={entryComposerSettings.isItalic} onClick={() => updateEntryComposerSettings({ isItalic: !entryComposerSettings.isItalic })} className={`rounded p-2 ${entryComposerSettings.isItalic ? 'bg-[#2596be] text-white' : 'bg-slate-100 dark:bg-slate-800'}`}><Italic className="h-4 w-4" /></button>
-                <button type="button" aria-label="تحته خط" aria-pressed={entryComposerSettings.isUnderline} onClick={() => updateEntryComposerSettings({ isUnderline: !entryComposerSettings.isUnderline })} className={`rounded p-2 ${entryComposerSettings.isUnderline ? 'bg-[#2596be] text-white' : 'bg-slate-100 dark:bg-slate-800'}`}><Underline className="h-4 w-4" /></button>
-              </div>
-              <div aria-label="معاينة الخط" style={{ color: entryComposerSettings.textColor, fontSize: entryComposerSettings.fontSize, fontWeight: entryComposerSettings.isBold ? 700 : 400, fontStyle: entryComposerSettings.isItalic ? 'italic' : 'normal', textDecoration: entryComposerSettings.isUnderline ? 'underline' : 'none' }} className="rounded bg-slate-50 px-2 py-1.5 dark:bg-slate-800/60">معاينة شكل الرسائل</div>
-              <button type="button" onClick={() => updateEntryComposerSettings(DEFAULT_COMPOSER_SETTINGS)} className="text-[10px] font-bold text-[#2596be]">استعادة الإعدادات الافتراضية</button>
-            </div>
-
-            {entryMode === 'guest' ? (
-              <input
-                type="text"
-                required
-                value={nickname}
-                onChange={(e) => setNickname(e.target.value)}
-                placeholder="اكتب الاسم المستعار"
-                className="w-full h-9 px-3 rounded border bg-transparent text-sm"
-              />
-            ) : (
-              <div className="space-y-2">
-                {user && !user.username.startsWith('guest_') && !username && (
-                  <div className="p-2 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs">
-                    مسجل حالياً باسم: <strong>{user.displayName}</strong>
+            <div className="space-y-2">
+              <div className="relative flex items-stretch gap-2">
+                {entryMode === 'guest' ? (
+                  <input type="text" required value={nickname} onChange={(e) => setNickname(e.target.value)} placeholder="اكتب الاسم المستعار" className="h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-transparent px-3 text-sm dark:border-slate-700" />
+                ) : entryMode === 'member' && user && !user.username.startsWith('guest_') && !username ? (
+                  <div className="flex h-11 min-w-0 flex-1 items-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 text-xs text-emerald-800 dark:text-emerald-300">مسجل باسم: <strong className="mr-1 truncate">{user.displayName}</strong></div>
+                ) : (
+                  <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="اسم المستخدم" className="h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-transparent px-3 text-sm dark:border-slate-700" />
+                )}
+                <button type="button" onClick={() => setShowAvatarPicker((value) => !value)} aria-label="اختيار الأفاتار" aria-expanded={showAvatarPicker} className="flex h-11 w-14 shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
+                  {renderAvatar(avatarIndex, 'size-8')}
+                  <ChevronDown className="h-3 w-3" />
+                </button>
+                {showAvatarPicker && (
+                  <div className="avatar-picker-scroll absolute right-0 top-[calc(100%+0.5rem)] z-[70] w-[min(19rem,calc(100vw-3rem))] max-h-52 overflow-y-auto rounded-xl border border-slate-300 bg-white p-2 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+                    <div className="grid grid-cols-7 gap-1.5">
+                      {AVATAR_ASSETS.map((_, index) => (
+                        <button key={index} type="button" onClick={() => chooseAvatar(index)} aria-label={`اختيار الصورة ${index + 1}`} aria-pressed={avatarIndex === index} className={`flex aspect-square items-center justify-center rounded-lg border ${avatarIndex === index ? 'border-[#2596be] bg-[#2596be]/15 ring-1 ring-[#2596be]' : 'border-slate-200 hover:border-[#2596be] dark:border-slate-700'}`}>
+                          {renderAvatar(index, 'size-7')}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
-                <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="اسم المستخدم" className="w-full h-9 px-3 rounded border bg-transparent text-sm" />
-                <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="كلمة المرور" className="w-full h-9 px-3 rounded border bg-transparent text-sm" />
               </div>
-            )}
+              {entryMode !== 'guest' && !(entryMode === 'member' && user && !user.username.startsWith('guest_') && !username) && (
+                <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="كلمة المرور" className="h-11 w-full rounded-lg border border-slate-300 bg-transparent px-3 text-sm dark:border-slate-700" />
+              )}
+              <p className="text-[10px] text-slate-500">اضغط على الصورة لفتح كل الأفاتارات. اختيارك يُحفظ لاستخدامه لاحقاً.</p>
+            </div>
 
             {joiningRoom.hasPassword && (
               <input

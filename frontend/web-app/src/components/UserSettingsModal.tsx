@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
-import { ArrowRight, ImagePlus, Moon, ShieldCheck, Sun, Trash2 } from 'lucide-react';
+import { ArrowRight, Bold, ImagePlus, Italic, Moon, ShieldCheck, Sun, Trash2, Underline } from 'lucide-react';
 import { applyAppearanceSettings, compressRoomBackground, loadAppearanceSettings, saveAppearanceSettings, type AppearanceSettings } from '../data/appearanceSettings';
+import { loadComposerSettings, saveComposerSettings, type ComposerSettings } from '../data/composerSettings';
 
 export interface UserChatSettings {
   pmPrivacy: 'NONE' | 'MEMBERS_AND_MODS' | 'EVERYONE';
@@ -45,13 +46,18 @@ export function UserSettingsModal({
   initial,
   onSave,
   onClose,
+  initialComposerSettings,
+  onSaveComposerSettings,
 }: {
   initial: UserChatSettings;
   onSave: (next: UserChatSettings) => void;
   onClose: () => void;
+  initialComposerSettings?: ComposerSettings;
+  onSaveComposerSettings?: (next: ComposerSettings) => void;
 }) {
   const [form, setForm] = useState<UserChatSettings>(initial);
   const [appearance, setAppearance] = useState<AppearanceSettings>(loadAppearanceSettings);
+  const [composerSettings, setComposerSettings] = useState<ComposerSettings>(initialComposerSettings || loadComposerSettings);
   const [appearanceError, setAppearanceError] = useState('');
   const backgroundInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -139,6 +145,22 @@ export function UserSettingsModal({
             </div>
           </div>
 
+          <div>
+            <h3 className="text-right text-xs font-extrabold text-slate-700 dark:text-slate-300 mb-1.5 px-1">تنسيق الرسائل</h3>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#1b1d1f] space-y-3">
+              <div className="flex items-center gap-2">
+                <select aria-label="حجم الخط" value={composerSettings.fontSize} onChange={(e) => setComposerSettings((p) => ({ ...p, fontSize: Number(e.target.value) }))} className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900">
+                  {[12, 14, 16, 18, 20, 22].map((size) => <option key={size} value={size}>{size}px</option>)}
+                </select>
+                <label className="flex items-center gap-1 text-[11px] font-bold">اللون<input aria-label="لون الخط" type="color" value={composerSettings.textColor} onChange={(e) => setComposerSettings((p) => ({ ...p, textColor: e.target.value }))} className="h-9 w-10 cursor-pointer rounded border-0 bg-transparent" /></label>
+                <button type="button" aria-label="عريض" aria-pressed={composerSettings.isBold} onClick={() => setComposerSettings((p) => ({ ...p, isBold: !p.isBold }))} className={`rounded-lg p-2 ${composerSettings.isBold ? 'bg-[#2596be] text-white' : 'bg-white dark:bg-slate-900'}`}><Bold className="h-4 w-4" /></button>
+                <button type="button" aria-label="مائل" aria-pressed={composerSettings.isItalic} onClick={() => setComposerSettings((p) => ({ ...p, isItalic: !p.isItalic }))} className={`rounded-lg p-2 ${composerSettings.isItalic ? 'bg-[#2596be] text-white' : 'bg-white dark:bg-slate-900'}`}><Italic className="h-4 w-4" /></button>
+                <button type="button" aria-label="تحته خط" aria-pressed={composerSettings.isUnderline} onClick={() => setComposerSettings((p) => ({ ...p, isUnderline: !p.isUnderline }))} className={`rounded-lg p-2 ${composerSettings.isUnderline ? 'bg-[#2596be] text-white' : 'bg-white dark:bg-slate-900'}`}><Underline className="h-4 w-4" /></button>
+              </div>
+              <div aria-label="معاينة الخط" style={{ color: composerSettings.textColor, fontSize: composerSettings.fontSize, fontWeight: composerSettings.isBold ? 700 : 400, fontStyle: composerSettings.isItalic ? 'italic' : 'normal', textDecoration: composerSettings.isUnderline ? 'underline' : 'none' }} className="rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900">رسالة تجريبية لمعاينة الخط</div>
+            </div>
+          </div>
+
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#1b1d1f]">
             <button type="button" onClick={() => { closeWithoutSaving(); window.dispatchEvent(new Event('seechat:open-permissions')); }} className="flex w-full items-center gap-2 text-right text-xs font-bold text-slate-800 dark:text-slate-100">
               <ShieldCheck className="h-4 w-4 text-[#2596be]" /> إدارة صلاحيات الإشعارات والميكروفون والخلفية
@@ -191,7 +213,9 @@ export function UserSettingsModal({
               try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(form));
               } catch {}
+              saveComposerSettings(composerSettings);
               onSave(form);
+              onSaveComposerSettings?.(composerSettings);
               onClose();
             }}
             className="px-7 py-2 rounded-lg bg-[#2596be] hover:bg-sky-700 text-white text-xs font-extrabold shadow-sm"
