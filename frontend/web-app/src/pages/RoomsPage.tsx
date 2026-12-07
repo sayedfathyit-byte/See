@@ -505,35 +505,40 @@ export default function RoomsPage() {
                   </div>
                 )}
               </div>
-              <div className="relative flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => { setShowSavedAccounts((value) => !value); setShowAvatarPicker(false); }}
-                  aria-expanded={showSavedAccounts}
-                  aria-label="الأسماء المحفوظة"
-                  title="الأسماء المحفوظة"
-                  className="inline-flex h-8 w-10 items-center justify-center rounded border border-[#41464c] text-slate-300 hover:bg-white/5"
-                >
-                  <Save className="h-4 w-4" />
-                </button>
-                <span className="text-[10px] text-slate-500">{savedAccounts.length} حساب</span>
+              <div className="space-y-2">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { setShowSavedAccounts((value) => !value); setShowAvatarPicker(false); }}
+                    aria-expanded={showSavedAccounts}
+                    aria-controls="saved-entry-accounts"
+                    className="flex h-10 min-w-0 items-center justify-between gap-2 rounded border border-[#41464c] bg-[#101215] px-3 text-right text-xs font-bold text-slate-100 hover:border-[#80b8ef] hover:bg-white/5"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Save className="h-4 w-4 shrink-0 text-sky-300" />
+                      <span className="truncate">اختر اسمًا محفوظًا</span>
+                    </span>
+                    <span className="shrink-0 rounded-full bg-[#30465d] px-2 py-0.5 text-[10px] text-slate-200">{savedAccounts.length}</span>
+                    <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${showSavedAccounts ? 'rotate-180' : ''}`} />
+                  </button>
+                  <button type="button" disabled={savingAccount} onClick={saveCurrentAccount} className="inline-flex h-10 items-center justify-center gap-1.5 rounded border border-[#41464c] bg-[#30465d] px-3 text-xs font-bold text-white disabled:opacity-60">
+                    <Save className="h-3.5 w-3.5" />{savingAccount ? 'جاري الحفظ...' : 'حفظ'}
+                  </button>
+                </div>
                 {showSavedAccounts && (
-                  <div className="absolute right-0 top-[calc(100%+0.4rem)] z-[80] w-full max-h-60 overflow-y-auto rounded-md border border-[#41464c] bg-[#171a1d] p-2 shadow-2xl">
-                    <button type="button" disabled={savingAccount} onClick={saveCurrentAccount} className="mb-2 flex w-full items-center justify-center gap-2 rounded bg-[#30465d] px-3 py-2 text-xs font-bold text-white disabled:opacity-60">
-                      <Save className="h-3.5 w-3.5" />{savingAccount ? 'جاري الحفظ...' : 'حفظ بيانات الدخول الحالية'}
-                    </button>
+                  <div id="saved-entry-accounts" className="max-h-48 overflow-y-auto rounded-md border border-[#41464c] bg-[#111417] p-2">
                     {savedAccounts.length === 0 ? (
-                      <p className="py-3 text-center text-xs text-slate-500">لا توجد أسماء محفوظة بعد</p>
+                      <p className="py-3 text-center text-xs text-slate-400">لا توجد أسماء محفوظة. اكتب بياناتك ثم اضغط «حفظ».</p>
                     ) : savedAccounts.map((account) => (
-                      <div key={account.id} className="mb-1 flex items-center gap-2 rounded border border-[#30353b] p-1.5">
-                        <button type="button" onClick={() => selectSavedAccount(account)} className="flex min-w-0 flex-1 items-center gap-2 rounded p-1 text-right hover:bg-white/5">
+                      <div key={account.id} className="mb-1 flex min-h-11 items-center gap-2 rounded border border-[#30353b] p-1.5 last:mb-0">
+                        <button type="button" onClick={() => selectSavedAccount(account)} className="flex min-w-0 min-h-9 flex-1 items-center gap-2 rounded px-1.5 text-right hover:bg-white/5">
                           {renderAvatar(account.avatarIndex, 'size-8 shrink-0')}
                           <span className="min-w-0 flex-1 truncate text-xs font-bold">{account.name}</span>
                           <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${account.mode === 'guest' ? 'bg-slate-700 text-slate-200' : 'bg-emerald-900/60 text-emerald-200'}`}>
                             {account.mode === 'guest' ? 'زائر' : 'ملف'}
                           </span>
                         </button>
-                        <button type="button" onClick={() => deleteSavedAccount(account.id)} aria-label={`حذف ${account.name}`} className="rounded p-1.5 text-slate-500 hover:bg-rose-900/40 hover:text-rose-300">
+                        <button type="button" onClick={() => deleteSavedAccount(account.id)} aria-label={`حذف ${account.name}`} className="rounded p-2 text-slate-500 hover:bg-rose-900/40 hover:text-rose-300">
                           <Trash2 className="h-4 w-4" />
                         </button>
                       </div>

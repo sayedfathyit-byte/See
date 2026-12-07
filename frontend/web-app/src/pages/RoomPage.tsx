@@ -76,12 +76,16 @@ export default function RoomPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [voiceConnected, setVoiceConnected] = useState(false);
+  const [voiceReconnecting, setVoiceReconnecting] = useState(false);
+  const [voiceConnectionInterrupted, setVoiceConnectionInterrupted] = useState(false);
   const [micEnabled, setMicEnabled] = useState(false);
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [audioRouteWarning, setAudioRouteWarning] = useState('');
   const [handRaised, setHandRaised] = useState(false);
   const lkRoomRef = useRef<LiveKitRoom | null>(null);
+  const voiceConnectInFlightRef = useRef(false);
+  const voiceSessionEstablishedRef = useRef(false);
 
   const [pmChats, setPmChats] = useState<Array<{ peerId: string; peerName: string; messages: any[]; unread?: number }>>([]);
   const [giftModalOpen, setGiftModalOpen] = useState(false);
@@ -374,6 +378,12 @@ export default function RoomPage() {
       setReconnecting(true);
     });
 
+    socket.on('connect_error', () => {
+      setJoining(true);
+      setJoiningMessage('تعذر الاتصال بالخادم، جاري إعادة المحاولة...');
+      setReconnecting(true);
+    });
+
     socket.on('RoomError', (p: { message: string; code?: string; eventName?: string }) => {
       if (p.code === 'ROOM_MEMBERSHIP_REQUIRED') {
         console.warn(`[SEEChat] Ignored ${p.eventName || 'room'} request before room membership was confirmed.`);
@@ -644,6 +654,7 @@ export default function RoomPage() {
       updateTyping(false);
       const wasRoomJoined = roomJoinedRef.current;
       roomJoinedRef.current = false;
+      voiceSessionEstablishedRef.current = false;
       window.removeEventListener('online', reconnectIfDisconnected);
       window.removeEventListener('pageshow', reconnectIfDisconnected);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -704,6 +715,14 @@ export default function RoomPage() {
       return;
     }
     if (!voiceConnected) {
+      if (voiceConnectInFlightRef.current) return;
+      voiceConnectInFlightRef.current = true;
+      const ensureRoomStillJoined = () => {
+        if (roomJoinedRef.current) return;
+        const canceled = new Error('انتهى اتصال الغرفة قبل اكتمال تشغيل الصوت');
+        canceled.name = 'AbortError';
+        throw canceled;
+      };
       let pendingRoom: LiveKitRoom | null = null;
       let pendingAudioTrack: LocalAudioTrack | null = null;
       let requestedMic = false;
@@ -716,12 +735,15 @@ export default function RoomPage() {
             autoGainControl: true,
           });
           pendingAudioTrack = audioTrack;
+          ensureRoomStillJoined();
           if (!myParticipant?.hasMic) {
             requestedMic = true;
             await requestMicGrant();
+            ensureRoomStillJoined();
           }
         }
         const { data } = await api.get(`/rooms/${roomId}/voice/token`);
+        ensureRoomStillJoined();
         const lkRoom = new LiveKitRoom();
         pendingRoom = lkRoom;
         lkRoom.on(RoomEvent.TrackSubscribed, (track) => {
@@ -748,7 +770,35 @@ export default function RoomPage() {
         lkRoom.on(RoomEvent.AudioPlaybackStatusChanged, () => {
           setAudioPlaybackBlocked(!lkRoom.canPlaybackAudio);
         });
+        const showVoiceReconnecting = () => {
+          if (!voiceSessionEstablishedRef.current) return;
+          setVoiceReconnecting(true);
+          setRoomKeepAlive({
+            active: true,
+            voiceActive: true,
+            microphoneActive: Boolean(localAudioTrackRef.current && micEnabledRef.current),
+          });
+        };
+        lkRoom.on(RoomEvent.Reconnecting, showVoiceReconnecting);
+        lkRoom.on(RoomEvent.SignalReconnecting, showVoiceReconnecting);
+        lkRoom.on(RoomEvent.Reconnected, () => {
+          setVoiceReconnecting(false);
+          setVoiceConnectionInterrupted(false);
+          setVoiceConnected(true);
+          setRoomKeepAlive({
+            active: true,
+            voiceActive: true,
+            microphoneActive: Boolean(localAudioTrackRef.current && micEnabledRef.current),
+          });
+          setSpeakerphoneRoute(true)
+            .then(() => setAudioRouteWarning(''))
+            .catch(() => setAudioRouteWarning('تعذر إعادة توجيه الصوت إلى مكبر الهاتف'));
+        });
         lkRoom.on(RoomEvent.Disconnected, () => {
+          const sessionWasEstablished = voiceSessionEstablishedRef.current;
+          voiceSessionEstablishedRef.current = false;
+          setVoiceReconnecting(false);
+          setVoiceConnectionInterrupted(sessionWasEstablished && roomJoinedRef.current);
           setVoiceConnected(false);
           setMicEnabled(false);
           setRoomKeepAlive({ active: roomJoinedRef.current, voiceActive: false, microphoneActive: false });
@@ -765,18 +815,21 @@ export default function RoomPage() {
           setActiveSpeakerIds(new Set(speakers.map((s) => s.identity)));
         });
         await lkRoom.connect(data.url, data.token);
+        ensureRoomStillJoined();
         try {
           await setSpeakerphoneRoute(true);
           setAudioRouteWarning('');
         } catch {
           if (Capacitor.getPlatform() === 'android') setAudioRouteWarning('تعذر تشغيل مكبر الهاتف؛ تحقق من إخراج الصوت في الجهاز');
         }
+        ensureRoomStillJoined();
         if (audioTrack) {
           await lkRoom.localParticipant.publishTrack(audioTrack, {
             audioPreset: AudioPresets.musicHighQualityStereo,
             forceStereo: true,
             dtx: false,
           });
+          ensureRoomStillJoined();
         }
         try {
           await setSpeakerphoneRoute(true);
@@ -784,11 +837,18 @@ export default function RoomPage() {
         } catch {
           if (Capacitor.getPlatform() === 'android') setAudioRouteWarning('تعذر تشغيل مكبر الهاتف؛ تحقق من إخراج الصوت في الجهاز');
         }
-        if (audioTrack && pttMode) await audioTrack.mute();
+        ensureRoomStillJoined();
+        if (audioTrack && pttMode) {
+          await audioTrack.mute();
+          ensureRoomStillJoined();
+        }
         localAudioTrackRef.current = audioTrack;
         pendingAudioTrack = null;
         lkRoomRef.current = lkRoom;
         pendingRoom = null;
+        voiceSessionEstablishedRef.current = true;
+        setVoiceReconnecting(false);
+        setVoiceConnectionInterrupted(false);
         setVoiceConnected(true);
         setMicEnabled(Boolean(audioTrack));
         setRoomKeepAlive({ active: true, voiceActive: true, microphoneActive: Boolean(audioTrack) });
@@ -797,7 +857,9 @@ export default function RoomPage() {
         pendingRoom?.disconnect();
         setSpeakerphoneRoute(false).catch(() => {});
         if (requestedMic) emitRoomEvent('RevokeMic');
-        if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error?.name)) {
+        if (error?.name === 'AbortError' || !roomJoinedRef.current) {
+          return;
+        } else if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error?.name)) {
           alert('اسمح باستخدام الميكروفون من نافذة الصلاحيات. لو كنت رفضت قبل كده، فعّله من إعدادات الموقع أو التطبيق ثم حاول مرة أخرى.');
         } else if (error?.name === 'NotFoundError' || error?.name === 'DevicesNotFoundError') {
           alert('لم يتم العثور على ميكروفون متاح في الجهاز');
@@ -806,6 +868,8 @@ export default function RoomPage() {
         } else {
           alert('تعذر تشغيل الصوت. تحقق من اتصال الإنترنت وصلاحية الميكروفون ثم حاول مرة أخرى.');
         }
+      } finally {
+        voiceConnectInFlightRef.current = false;
       }
       return;
     }
@@ -951,6 +1015,19 @@ export default function RoomPage() {
           جاري إعادة الاتصال...
         </div>
       )}
+      {voiceReconnecting && (
+        <div role="status" aria-live="polite" className="fixed top-12 left-0 right-0 z-[997] bg-sky-700 px-3 py-2 text-center text-xs font-bold text-white shadow">
+          جاري استعادة اتصال الصوت...
+        </div>
+      )}
+      {voiceConnectionInterrupted && !voiceReconnecting && roomJoinedRef.current && (
+        <div role="alert" className="fixed top-12 left-0 right-0 z-[997] flex items-center justify-center gap-3 bg-rose-700 px-3 py-2 text-center text-xs font-bold text-white shadow">
+          <span>انقطع اتصال الصوت. يمكنك إعادة الاتصال بالغرفة الصوتية.</span>
+          <button type="button" onClick={() => void toggleTalk()} className="rounded bg-white px-3 py-1 text-rose-800">
+            إعادة الاتصال
+          </button>
+        </div>
+      )}
       {joining && (
         <div className="fixed inset-0 z-[999] flex items-center justify-center bg-slate-900/80 backdrop-blur-sm">
           <div className="text-center text-white">
@@ -959,7 +1036,7 @@ export default function RoomPage() {
           </div>
         </div>
       )}
-      {(audioPlaybackBlocked || audioRouteWarning) && voiceConnected && (
+      {(audioPlaybackBlocked || audioRouteWarning) && voiceConnected && !voiceReconnecting && !voiceConnectionInterrupted && (
         <div className="fixed top-12 left-0 right-0 z-[997] flex items-center justify-center gap-3 bg-sky-700 px-3 py-2 text-center text-xs font-bold text-white shadow">
           <span>{audioRouteWarning || 'اضغط لتشغيل صوت الغرفة'}</span>
           {audioPlaybackBlocked && (
