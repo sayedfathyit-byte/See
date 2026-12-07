@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Hand, Volume2, VolumeX } from 'lucide-react';
 
 interface RoomMicControlsProps {
@@ -22,6 +23,7 @@ interface RoomMicControlsProps {
 }
 
 export function RoomMicControls(props: RoomMicControlsProps) {
+  const pttPointerActive = useRef(false);
   const {
     room,
     micEnabled,
@@ -36,30 +38,47 @@ export function RoomMicControls(props: RoomMicControlsProps) {
     hasMicControl,
     micRestricted,
   } = props;
+  const pushToTalkReady = pttMode && voiceConnected && micEnabled;
+
+  const releasePushToTalk = () => {
+    if (!pttPointerActive.current) return;
+    pttPointerActive.current = false;
+    props.onPttHoldChange(false);
+  };
 
   return (
-    <div className="border-t border-[#c2c3c5] dark:border-slate-700 bg-[#ececf5] dark:bg-slate-900 p-2 space-y-1.5">
+    <div className="border-t border-[#696969] dark:border-slate-700 bg-[#8b8b8b] dark:bg-[#1e334b] p-2 space-y-1.5">
       <div className="flex items-center gap-1.5">
         <button
           type="button"
-          onClick={props.onToggleTalk}
-          onPointerDown={() => { if (pttMode && voiceConnected && micEnabled) props.onPttHoldChange(true); }}
-          onPointerUp={() => { if (pttMode && voiceConnected && micEnabled) props.onPttHoldChange(false); }}
+          onClick={() => { if (!pushToTalkReady) void props.onToggleTalk(); }}
+          onPointerDown={(event) => {
+            if (!pushToTalkReady) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            pttPointerActive.current = true;
+            props.onPttHoldChange(true);
+          }}
+          onPointerUp={releasePushToTalk}
+          onPointerCancel={releasePushToTalk}
+          onLostPointerCapture={releasePushToTalk}
+          onContextMenu={(event) => event.preventDefault()}
+          style={pttMode ? { touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none' } : undefined}
+          aria-pressed={pushToTalkReady ? pttHolding : micEnabled}
           title={micRestricted ? 'تم إيقاف التحدث؛ الضغط هنا يشغل الاستماع فقط' : undefined}
           className={`flex-1 h-9 rounded border font-bold text-xs flex items-center justify-center gap-1.5 ${
-            micEnabled ? (pttMode ? (pttHolding ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-black') : 'bg-emerald-600 text-white') : 'bg-white dark:bg-slate-800 border-slate-400'
+            micEnabled ? (pttMode ? (pttHolding ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-black') : 'bg-emerald-600 text-white') : 'bg-[#d6d6d6] dark:bg-slate-800 border-slate-500'
           }`}
         >
           <img src="/assets/talk-mic-BTJUOARZ.png" alt="" className="w-4 h-4" />
           <span>{!micEnabled ? (micRestricted ? 'استماع فقط' : 'تحدث') : pttMode ? (pttHolding ? 'جاري التحدث...' : 'اضغط للتحدث (Space)') : 'إيقاف المايك'}</span>
         </button>
         {room?.allowPushToTalk !== false && (
-          <button
+        <button
             type="button"
             disabled={micRestricted}
             onClick={props.onTogglePttMode}
             title="تبديل وضع اضغط للتحدث (PTT)"
-            className={`h-9 px-2 rounded border text-[10px] font-bold disabled:opacity-40 ${pttMode ? 'bg-sky-600 text-white border-sky-700' : 'bg-white dark:bg-slate-800 border-slate-400'}`}
+            className={`h-9 px-2 rounded border text-[10px] font-bold disabled:opacity-40 ${pttMode ? 'bg-sky-700 text-white border-sky-800' : 'bg-[#d6d6d6] dark:bg-slate-800 border-slate-500'}`}
           >
             PTT
           </button>

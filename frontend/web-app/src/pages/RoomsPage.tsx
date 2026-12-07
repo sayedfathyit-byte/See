@@ -1,9 +1,9 @@
-import { lazy, Suspense, useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getFlagUrl } from '../data/flags';
-import { Lock, Search, Users, DoorOpen, ChevronDown, Mail, Save, Trash2 } from 'lucide-react';
+import { Lock, Search, Users, ChevronDown, Mail, Save, Trash2, Heart, Home, MoreHorizontal, Star } from 'lucide-react';
 import { AVATAR_ASSETS, renderAvatar } from '../components/AvatarPickerModal';
 import { loadUserSettings, type UserChatSettings } from '../components/UserSettingsModal';
 import { applyLanguage } from '../data/i18n';
@@ -14,6 +14,16 @@ const ProfileModal = lazy(() => import('../components/ProfileModal').then((modul
 const UserSettingsModal = lazy(() => import('../components/UserSettingsModal').then((module) => ({ default: module.UserSettingsModal })));
 
 const AVATAR_PREFERENCE_KEY = 'seechat:preferredAvatar';
+const FAVORITE_ROOMS_KEY = 'seechat:favoriteRooms';
+
+function loadFavoriteRoomIds(): string[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(FAVORITE_ROOMS_KEY) || '[]');
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 function loadPreferredAvatar() {
   try {
@@ -31,6 +41,10 @@ export default function RoomsPage() {
   const [rooms, setRooms] = useState<any[]>([]);
   const [selectedZone, setSelectedZone] = useState<string>('ALL');
   const [search, setSearch] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [favoriteRoomIds, setFavoriteRoomIds] = useState<string[]>(loadFavoriteRoomIds);
+  const [showFavorites, setShowFavorites] = useState(false);
+  const [showMobileMore, setShowMobileMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [roomsLoadError, setRoomsLoadError] = useState('');
   const [roomsLoadAttempt, setRoomsLoadAttempt] = useState(0);
@@ -57,6 +71,14 @@ export default function RoomsPage() {
   const [userSettings, setUserSettings] = useState<UserChatSettings>(loadUserSettings);
 
   const isProfileOwner = Boolean(user && ((user.nameBadge && user.nameBadge !== 'NONE') || user.globalRole === 'SUPER_ADMIN'));
+
+  const toggleFavoriteRoom = (roomId: string) => {
+    setFavoriteRoomIds((previous) => {
+      const next = previous.includes(roomId) ? previous.filter((id) => id !== roomId) : [...previous, roomId];
+      try { localStorage.setItem(FAVORITE_ROOMS_KEY, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!isProfileOwner) return;
@@ -249,6 +271,7 @@ export default function RoomsPage() {
   };
 
   const filteredRooms = rooms.filter((r) => {
+    if (showFavorites && !favoriteRoomIds.includes(r.id)) return false;
     if (selectedZone === 'FEATURED' && !r.isFeatured) return false;
     if (selectedZone !== 'ALL' && selectedZone !== 'FEATURED' && r.zoneId !== selectedZone) return false;
     if (search.trim()) {
@@ -259,14 +282,14 @@ export default function RoomsPage() {
   });
 
   return (
-    <div dir="rtl" className="min-h-screen flex flex-col bg-[#e5e7e6] dark:bg-[#03111e] text-slate-900 dark:text-slate-100">
-      <header className="h-12 bg-[#2596be] text-white px-4 flex items-center justify-between shadow-sm">
+    <div dir="rtl" className="min-h-dvh flex flex-col bg-[#090b0e] text-slate-100 pb-24 md:pb-0">
+      <header className="h-12 shrink-0 bg-[#1e334b] text-white px-3 md:px-4 flex items-center justify-between shadow-sm">
         <div className="flex items-center gap-2 font-extrabold text-lg">
           <img src="/logo.png" alt="SEEChat" className="w-7 h-7 rounded-lg object-cover shadow-sm" />
           <span>SEEChat</span>
           <span className="hidden sm:inline text-xs font-normal opacity-80">غرف الدردشة الصوتية والكتابية</span>
         </div>
-        <div className="flex items-center gap-3 text-xs">
+        <div className="hidden md:flex items-center gap-3 text-xs">
           {user && !user.username.startsWith('guest_') && (
             <div className="flex items-center gap-2">
               {isProfileOwner && (
@@ -303,14 +326,14 @@ export default function RoomsPage() {
         </div>
       </header>
 
-      <div className="flex-1 flex flex-col md:flex-row max-w-6xl w-full mx-auto p-3 gap-3">
+      <div className="flex-1 flex min-h-0 flex-col md:flex-row max-w-6xl w-full mx-auto p-0 md:p-3 gap-0 md:gap-3">
         {/* Zones / Countries Sidebar */}
-        <aside className="w-full md:w-64 shrink-0 bg-white dark:bg-[#0b1929] border border-[#c2c3c5] dark:border-slate-800 rounded-lg overflow-hidden">
+        <aside className="hidden md:block w-full md:w-64 shrink-0 bg-[#111418] border border-[#272b30] rounded-lg overflow-hidden text-slate-200">
           <button
             type="button"
             onClick={() => setSelectedZone('ALL')}
             className={`w-full flex items-center justify-between px-3 py-2.5 border-b text-xs font-bold ${
-              selectedZone === 'ALL' ? 'bg-[#2596be] text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+              selectedZone === 'ALL' ? 'bg-[#1e334b] text-white' : 'hover:bg-white/5'
             }`}
           >
             <span>🌐 جميع الغرف</span>
@@ -320,13 +343,13 @@ export default function RoomsPage() {
             type="button"
             onClick={() => setSelectedZone('FEATURED')}
             className={`w-full flex items-center justify-between px-3 py-2.5 border-b text-xs font-bold ${
-              selectedZone === 'FEATURED' ? 'bg-[#2596be] text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+              selectedZone === 'FEATURED' ? 'bg-[#1e334b] text-white' : 'hover:bg-white/5'
             }`}
           >
             <span>⭐ الغرف المميزة</span>
             <span>{rooms.filter((r) => r.isFeatured).length}</span>
           </button>
-          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+          <div className="divide-y divide-[#24282d]">
             {zones.map((z) => {
               const flagFile = getFlagUrl(z.flagCode);
               const count = rooms.filter((r) => r.zoneId === z.id).length;
@@ -336,7 +359,7 @@ export default function RoomsPage() {
                   type="button"
                   onClick={() => setSelectedZone(z.id)}
                   className={`w-full flex items-center justify-between px-3 py-2 text-xs ${
-                    selectedZone === z.id ? 'bg-[#2596be]/20 font-bold' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                    selectedZone === z.id ? 'bg-[#1e334b] font-bold' : 'hover:bg-white/5'
                   }`}
                 >
                   <span className="flex items-center gap-2">
@@ -351,15 +374,24 @@ export default function RoomsPage() {
         </aside>
 
         {/* Rooms List */}
-        <section className="flex-1 bg-white dark:bg-[#0b1929] border border-[#c2c3c5] dark:border-slate-800 rounded-lg flex flex-col overflow-hidden">
-          <div className="p-3 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
+        <section className="flex-1 min-h-0 bg-[#0c0e11] md:bg-[#111418] border-y md:border border-[#25292e] md:rounded-lg flex flex-col overflow-hidden text-slate-200">
+          <div className="md:hidden flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[#25292e] px-2 py-1.5">
+            <button type="button" onClick={() => { setSelectedZone('ALL'); setShowFavorites(false); }} className={`shrink-0 rounded px-2.5 py-1 text-[11px] font-bold ${selectedZone === 'ALL' && !showFavorites ? 'bg-[#1e334b] text-white' : 'text-slate-400'}`}>كل الغرف</button>
+            <button type="button" onClick={() => { setSelectedZone('FEATURED'); setShowFavorites(false); }} className={`shrink-0 rounded px-2.5 py-1 text-[11px] font-bold ${selectedZone === 'FEATURED' ? 'bg-[#1e334b] text-white' : 'text-slate-400'}`}>مميزة</button>
+            {zones.map((z) => {
+              const flagFile = getFlagUrl(z.flagCode);
+              return <button key={z.id} type="button" onClick={() => { setSelectedZone(z.id); setShowFavorites(false); }} className={`flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[11px] ${selectedZone === z.id ? 'bg-[#1e334b] text-white' : 'text-slate-400'}`}>{flagFile ? <img src={flagFile} alt="" className="h-3 w-4 object-cover" /> : <span>{z.icon || '🌍'}</span>}{z.nameAr}</button>;
+            })}
+          </div>
+          <div className="shrink-0 p-2.5 border-b border-[#25292e] flex items-center gap-2">
             <Search className="w-4 h-4 text-slate-400" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="ابحث عن غرفة..."
-              className="flex-1 text-xs bg-transparent focus:outline-none"
+              ref={searchInputRef}
+              className="flex-1 text-xs bg-transparent text-slate-100 placeholder:text-slate-500 focus:outline-none"
             />
           </div>
 
@@ -379,30 +411,19 @@ export default function RoomsPage() {
           ) : filteredRooms.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">لا توجد غرف مطابقة</div>
           ) : (
-            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+            <div className="divide-y divide-[#202429]">
               {filteredRooms.map((r) => (
-                <div
-                  key={r.id}
-                  onClick={() => openEntry(r)}
-                  className="p-3 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 font-bold text-sm">
-                      <span>{r.title}</span>
-                      {r.isLocked && <Lock className="w-3.5 h-3.5 text-rose-500" />}
-                    </div>
-                    {r.topic && <p className="text-xs text-slate-500 truncate">{r.topic}</p>}
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0 text-xs">
-                    <span className="flex items-center gap-1 text-slate-600 dark:text-slate-300">
-                      <Users className="w-3.5 h-3.5 text-[#2596be]" />
-                      {r.onlineCount || 0} / {r.capacity}
+                <div key={r.id} className="flex min-h-12 items-center gap-1 px-2 hover:bg-white/[0.035]">
+                  <button type="button" onClick={() => openEntry(r)} className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-right">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#1e334b] text-[11px] text-slate-300"><Users className="h-4 w-4" /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 text-[13px] font-bold text-slate-200"><span className="truncate">{r.title}</span>{r.isLocked && <Lock className="h-3 w-3 shrink-0 text-amber-400" />}</span>
+                      {r.topic && <span className="block truncate text-[10px] text-slate-500">{r.topic}</span>}
                     </span>
-                    <span className="px-3 py-1 rounded bg-[#2596be] text-white font-bold flex items-center gap-1">
-                      <DoorOpen className="w-3.5 h-3.5" />
-                      دخول
-                    </span>
-                  </div>
+                    <span className="flex shrink-0 items-center gap-1 text-[11px] text-slate-500"><Users className="h-3.5 w-3.5" />{r.onlineCount || 0}</span>
+                  </button>
+                  <button type="button" onClick={() => toggleFavoriteRoom(r.id)} aria-label={favoriteRoomIds.includes(r.id) ? 'إزالة من المفضلة' : 'إضافة للمفضلة'} aria-pressed={favoriteRoomIds.includes(r.id)} className={`flex h-9 w-9 shrink-0 items-center justify-center ${favoriteRoomIds.includes(r.id) ? 'text-amber-400' : 'text-slate-600 hover:text-amber-300'}`}><Star className={`h-5 w-5 ${favoriteRoomIds.includes(r.id) ? 'fill-current' : ''}`} /></button>
+                  <button type="button" onClick={() => openEntry(r)} className="shrink-0 rounded bg-[#1e334b] px-2.5 py-1 text-[11px] font-bold text-slate-100 hover:bg-[#294969]">دخول</button>
                 </div>
               ))}
             </div>
@@ -410,27 +431,45 @@ export default function RoomsPage() {
         </section>
       </div>
 
+      <div className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+3.35rem)] z-30 flex items-center justify-between border-t border-[#171a1e] bg-[#0b0d10] px-3 py-1 text-[10px] text-slate-500 md:hidden">
+        <span>{filteredRooms.length} غرفة</span>
+        <span className="flex items-center gap-1"><Users className="h-3 w-3" />{rooms.reduce((total, room) => total + (Number(room.onlineCount) || 0), 0)} مستخدم</span>
+      </div>
+      {showMobileMore && (
+        <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+4.4rem)] right-3 z-50 w-48 overflow-hidden rounded-lg border border-[#30353b] bg-[#15191e] py-1 shadow-2xl md:hidden">
+          <button type="button" onClick={() => { setShowMobileMore(false); setShowUserSettings(true); }} className="w-full px-3 py-2.5 text-right text-xs hover:bg-white/5">⚙️ الإعدادات</button>
+          <button type="button" onClick={() => { setShowMobileMore(false); navigate('/contact'); }} className="w-full px-3 py-2.5 text-right text-xs hover:bg-white/5">✉️ اتصل بنا</button>
+          {user && <button type="button" onClick={() => { setShowMobileMore(false); logout(); }} className="w-full px-3 py-2.5 text-right text-xs text-rose-300 hover:bg-white/5">🚪 خروج من الحساب</button>}
+        </div>
+      )}
+      <nav aria-label="التنقل" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-[#233041] bg-[#102033] pb-[max(env(safe-area-inset-bottom),4px)] text-slate-400 md:hidden">
+        <button type="button" onClick={() => { setShowFavorites(false); setSelectedZone('ALL'); setShowMobileMore(false); }} className={`flex flex-col items-center gap-0.5 py-1.5 text-[10px] ${!showFavorites ? 'text-slate-100' : ''}`}><Home className="h-5 w-5" />الغرف</button>
+        <button type="button" onClick={() => { setShowFavorites(false); setShowMobileMore(false); searchInputRef.current?.focus(); }} className="flex flex-col items-center gap-0.5 py-1.5 text-[10px]"><Search className="h-5 w-5" />بحث</button>
+        <button type="button" onClick={() => { setShowFavorites(true); setSelectedZone('ALL'); setShowMobileMore(false); }} className={`flex flex-col items-center gap-0.5 py-1.5 text-[10px] ${showFavorites ? 'text-rose-300' : ''}`}><Heart className={`h-5 w-5 ${showFavorites ? 'fill-current' : ''}`} />المفضلة</button>
+        <button type="button" onClick={() => setShowMobileMore((value) => !value)} aria-expanded={showMobileMore} className={`flex flex-col items-center gap-0.5 py-1.5 text-[10px] ${showMobileMore ? 'text-slate-100' : ''}`}><MoreHorizontal className="h-5 w-5" />المزيد</button>
+      </nav>
+
       {/* Room Entry Modal */}
       {joiningRoom && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center overflow-y-auto p-3" onClick={() => setJoiningRoom(null)}>
           <form
             onSubmit={handleEnterRoom}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[360px] max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-2xl p-4 space-y-3 shadow-2xl"
+            className="w-full max-w-[360px] max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain bg-[#171a1d] text-slate-100 border border-[#343a40] rounded-md p-3.5 space-y-3 shadow-2xl"
           >
-            <h3 className="font-bold text-base text-center">{joiningRoom.title}</h3>
-            <div className="flex rounded-lg bg-slate-100 dark:bg-slate-800 p-1 text-xs font-bold">
+            <h3 className="font-bold text-sm text-center">{joiningRoom.title}</h3>
+            <div className="flex rounded-md bg-[#30465d] p-1 text-xs font-bold">
               {[
-                { id: 'guest', label: 'زائر (نك نيم)' },
-                { id: 'member', label: 'صاحب ملف' },
-                { id: 'root', label: 'روت / إدارة' },
+                { id: 'guest', label: 'زائر' },
+                { id: 'member', label: 'عضو' },
+                { id: 'root', label: 'مسجل' },
               ].map((m) => (
                 <button
                   key={m.id}
                   type="button"
                   onClick={() => setEntryMode(m.id as any)}
                   className={`flex-1 py-1.5 rounded-md transition ${
-                    entryMode === m.id ? 'bg-[#2596be] text-white' : 'text-slate-600 dark:text-slate-300'
+                    entryMode === m.id ? 'bg-[#7d8996] text-white shadow-inner' : 'text-slate-300'
                   }`}
                 >
                   {m.label}
@@ -438,27 +477,27 @@ export default function RoomsPage() {
               ))}
             </div>
 
-            {entryError && <div className="rounded-lg bg-rose-100 px-3 py-2 text-xs font-bold text-rose-700">{entryError}</div>}
-            {entrySuccess && <div className="rounded-lg bg-emerald-100 px-3 py-2 text-xs font-bold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{entrySuccess}</div>}
+            {entryError && <div className="rounded bg-rose-900/50 px-3 py-2 text-xs font-bold text-rose-200">{entryError}</div>}
+            {entrySuccess && <div className="rounded bg-emerald-900/50 px-3 py-2 text-xs font-bold text-emerald-200">{entrySuccess}</div>}
 
             <div className="space-y-2">
               <div className="relative flex items-stretch gap-2">
                 {entryMode === 'guest' ? (
-                  <input type="text" required value={nickname} onChange={(e) => setNickname(e.target.value)} placeholder="اكتب الاسم المستعار" className="h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-transparent px-3 text-sm dark:border-slate-700" />
+                  <input type="text" required value={nickname} onChange={(e) => setNickname(e.target.value)} placeholder="اكتب الاسم المستعار" className="h-10 min-w-0 flex-1 rounded border border-[#41464c] bg-[#101215] px-3 text-sm text-white placeholder:text-slate-500" />
                 ) : entryMode === 'member' && user && !user.username.startsWith('guest_') && !username ? (
-                  <div className="flex h-11 min-w-0 flex-1 items-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 text-xs text-emerald-800 dark:text-emerald-300">مسجل باسم: <strong className="mr-1 truncate">{user.displayName}</strong></div>
+                  <div className="flex h-10 min-w-0 flex-1 items-center rounded border border-emerald-500/30 bg-emerald-500/10 px-3 text-xs text-emerald-200">مسجل باسم: <strong className="mr-1 truncate">{user.displayName}</strong></div>
                 ) : (
-                  <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="اسم المستخدم" className="h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-transparent px-3 text-sm dark:border-slate-700" />
+                  <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="اسم المستخدم" className="h-10 min-w-0 flex-1 rounded border border-[#41464c] bg-[#101215] px-3 text-sm text-white placeholder:text-slate-500" />
                 )}
-                <button type="button" onClick={() => setShowAvatarPicker((value) => !value)} aria-label="اختيار الأفاتار" aria-expanded={showAvatarPicker} className="flex h-11 w-14 shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
+                <button type="button" onClick={() => setShowAvatarPicker((value) => !value)} aria-label="اختيار الأفاتار" aria-expanded={showAvatarPicker} className="flex h-10 w-12 shrink-0 items-center justify-center gap-1 rounded border border-[#41464c] bg-[#101215]">
                   {renderAvatar(avatarIndex, 'size-8')}
                   <ChevronDown className="h-3 w-3" />
                 </button>
                 {showAvatarPicker && (
-                  <div className="avatar-picker-scroll absolute right-0 top-[calc(100%+0.5rem)] z-[70] w-[min(19rem,calc(100vw-3rem))] max-h-52 overflow-y-auto rounded-xl border border-slate-300 bg-white p-2 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+                  <div className="avatar-picker-scroll absolute right-0 top-[calc(100%+0.5rem)] z-[70] w-[min(19rem,calc(100vw-3rem))] max-h-52 overflow-y-auto rounded-md border border-[#41464c] bg-[#171a1d] p-2 shadow-2xl">
                     <div className="grid grid-cols-7 gap-1.5">
                       {AVATAR_ASSETS.map((_, index) => (
-                        <button key={index} type="button" onClick={() => chooseAvatar(index)} aria-label={`اختيار الصورة ${index + 1}`} aria-pressed={avatarIndex === index} className={`flex aspect-square items-center justify-center rounded-lg border ${avatarIndex === index ? 'border-[#2596be] bg-[#2596be]/15 ring-1 ring-[#2596be]' : 'border-slate-200 hover:border-[#2596be] dark:border-slate-700'}`}>
+                        <button key={index} type="button" onClick={() => chooseAvatar(index)} aria-label={`اختيار الصورة ${index + 1}`} aria-pressed={avatarIndex === index} className={`flex aspect-square items-center justify-center rounded border ${avatarIndex === index ? 'border-[#80b8ef] bg-[#30465d] ring-1 ring-[#80b8ef]' : 'border-[#333940] hover:border-[#80b8ef]'}`}>
                           {renderAvatar(index, 'size-7')}
                         </button>
                       ))}
@@ -471,28 +510,30 @@ export default function RoomsPage() {
                   type="button"
                   onClick={() => { setShowSavedAccounts((value) => !value); setShowAvatarPicker(false); }}
                   aria-expanded={showSavedAccounts}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  aria-label="الأسماء المحفوظة"
+                  title="الأسماء المحفوظة"
+                  className="inline-flex h-8 w-10 items-center justify-center rounded border border-[#41464c] text-slate-300 hover:bg-white/5"
                 >
-                  <Save className="h-4 w-4" /> الأسماء المحفوظة
+                  <Save className="h-4 w-4" />
                 </button>
                 <span className="text-[10px] text-slate-500">{savedAccounts.length} حساب</span>
                 {showSavedAccounts && (
-                  <div className="absolute right-0 top-[calc(100%+0.4rem)] z-[80] w-full max-h-60 overflow-y-auto rounded-xl border border-slate-300 bg-white p-2 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-                    <button type="button" disabled={savingAccount} onClick={saveCurrentAccount} className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg bg-[#2596be] px-3 py-2 text-xs font-bold text-white disabled:opacity-60">
+                  <div className="absolute right-0 top-[calc(100%+0.4rem)] z-[80] w-full max-h-60 overflow-y-auto rounded-md border border-[#41464c] bg-[#171a1d] p-2 shadow-2xl">
+                    <button type="button" disabled={savingAccount} onClick={saveCurrentAccount} className="mb-2 flex w-full items-center justify-center gap-2 rounded bg-[#30465d] px-3 py-2 text-xs font-bold text-white disabled:opacity-60">
                       <Save className="h-3.5 w-3.5" />{savingAccount ? 'جاري الحفظ...' : 'حفظ بيانات الدخول الحالية'}
                     </button>
                     {savedAccounts.length === 0 ? (
                       <p className="py-3 text-center text-xs text-slate-500">لا توجد أسماء محفوظة بعد</p>
                     ) : savedAccounts.map((account) => (
-                      <div key={account.id} className="mb-1 flex items-center gap-2 rounded-lg border border-slate-200 p-1.5 dark:border-slate-700">
-                        <button type="button" onClick={() => selectSavedAccount(account)} className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 text-right hover:bg-slate-100 dark:hover:bg-slate-800">
+                      <div key={account.id} className="mb-1 flex items-center gap-2 rounded border border-[#30353b] p-1.5">
+                        <button type="button" onClick={() => selectSavedAccount(account)} className="flex min-w-0 flex-1 items-center gap-2 rounded p-1 text-right hover:bg-white/5">
                           {renderAvatar(account.avatarIndex, 'size-8 shrink-0')}
                           <span className="min-w-0 flex-1 truncate text-xs font-bold">{account.name}</span>
-                          <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${account.mode === 'guest' ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}`}>
+                          <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${account.mode === 'guest' ? 'bg-slate-700 text-slate-200' : 'bg-emerald-900/60 text-emerald-200'}`}>
                             {account.mode === 'guest' ? 'زائر' : 'ملف'}
                           </span>
                         </button>
-                        <button type="button" onClick={() => deleteSavedAccount(account.id)} aria-label={`حذف ${account.name}`} className="rounded p-1.5 text-slate-500 hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-900/30">
+                        <button type="button" onClick={() => deleteSavedAccount(account.id)} aria-label={`حذف ${account.name}`} className="rounded p-1.5 text-slate-500 hover:bg-rose-900/40 hover:text-rose-300">
                           <Trash2 className="h-4 w-4" />
                         </button>
                       </div>
@@ -501,9 +542,9 @@ export default function RoomsPage() {
                 )}
               </div>
               {entryMode !== 'guest' && !(entryMode === 'member' && user && !user.username.startsWith('guest_') && !username) && (
-                <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="كلمة المرور" className="h-11 w-full rounded-lg border border-slate-300 bg-transparent px-3 text-sm dark:border-slate-700" />
+                <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="كلمة المرور" className="h-10 w-full rounded border border-[#41464c] bg-[#101215] px-3 text-sm text-white placeholder:text-slate-500" />
               )}
-              <p className="text-[10px] text-slate-500">اضغط على الصورة لفتح كل الأفاتارات. اختيارك يُحفظ لاستخدامه لاحقاً.</p>
+              <p className="text-[10px] text-slate-500">اختيار الصورة يُحفظ لاستخدامه لاحقاً.</p>
             </div>
 
             {joiningRoom.hasPassword && (
@@ -512,15 +553,15 @@ export default function RoomsPage() {
                 value={roomPassword}
                 onChange={(e) => setRoomPassword(e.target.value)}
                 placeholder="كلمة مرور الغرفة"
-                className="w-full h-9 px-3 rounded border bg-transparent text-sm"
+                className="w-full h-9 px-3 rounded border border-[#41464c] bg-[#101215] text-sm text-white"
               />
             )}
 
             <div className="flex gap-2">
-              <button type="submit" disabled={entryLoading} className="flex-1 h-9 rounded bg-[#2596be] text-white font-bold text-sm">
+              <button type="submit" disabled={entryLoading} className="flex-1 h-9 rounded bg-[#25394f] text-white font-bold text-sm">
                 {entryLoading ? 'جاري الدخول...' : 'دخول الغرفة'}
               </button>
-              <button type="button" onClick={() => setJoiningRoom(null)} className="px-4 h-9 rounded border text-xs">إلغاء</button>
+              <button type="button" onClick={() => setJoiningRoom(null)} className="px-4 h-9 rounded border border-[#41464c] bg-[#101215] text-xs text-slate-300">إلغاء</button>
             </div>
           </form>
         </div>

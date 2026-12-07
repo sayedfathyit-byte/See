@@ -255,7 +255,12 @@ export default function RoomPage() {
   }, [room?.isAmbientPlaying, room?.ambientAudioUrl, ambientMuted, ambientVolume]);
 
   useEffect(() => {
-    if (!pttMode || !voiceConnected || !micEnabled || !localAudioTrackRef.current) return;
+    if (!voiceConnected || !micEnabled || !localAudioTrackRef.current) return;
+    if (!pttMode) {
+      setPttHolding(false);
+      localAudioTrackRef.current.unmute().catch(() => {});
+      return;
+    }
     localAudioTrackRef.current.mute().catch(() => {});
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Space' || e.repeat) return;
@@ -272,11 +277,19 @@ export default function RoomPage() {
       setPttHolding(false);
       localAudioTrackRef.current?.mute().catch(() => {});
     };
+    const stopPtt = () => {
+      setPttHolding(false);
+      localAudioTrackRef.current?.mute().catch(() => {});
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', stopPtt);
+    document.addEventListener('visibilitychange', stopPtt);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', stopPtt);
+      document.removeEventListener('visibilitychange', stopPtt);
     };
   }, [pttMode, voiceConnected, micEnabled]);
 
@@ -981,9 +994,9 @@ export default function RoomPage() {
       }}
     >
       {/* Mobile Header */}
-      <div dir="ltr" className="flex lg:hidden h-12 shrink-0 items-center justify-between px-2.5 bg-[#4a9bd9] text-white shadow-sm relative z-40">
+      <div dir="ltr" className="flex lg:hidden h-12 shrink-0 items-center justify-between px-2.5 bg-[#88898b] text-white shadow-sm relative z-40">
         <div className="flex items-center gap-1.5 bg-white text-slate-900 rounded-lg px-2.5 py-1 max-w-[52%] shadow-xs">
-          <Volume2 className="w-4 h-4 text-[#2596be] shrink-0" />
+          <Volume2 className="w-4 h-4 text-[#2186a4] shrink-0" />
           <span className="truncate text-xs font-bold">
             {participants.find((p) => p.hasMic)?.user?.displayName || participants.find((p) => p.hasMic)?.user?.username || room?.title || 'الغرفة'}
           </span>
@@ -1141,7 +1154,7 @@ export default function RoomPage() {
 
         {/* Chat Area */}
         <section className="lg-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" style={{ borderColor: room?.borderColor || undefined }} dir="rtl">
-          <div className="lg-head flex shrink-0 items-center gap-1 px-2 overflow-x-auto text-xs">
+          <div className={`lg-head ${pmChats.length ? 'flex' : 'hidden'} lg:flex shrink-0 items-center gap-1 px-2 overflow-x-auto text-xs`}>
             <button type="button" onClick={() => setActiveTab('public')} className={`px-3 py-1 rounded-t border-b-2 font-bold ${activeTab === 'public' ? 'border-[#2596be] bg-white dark:bg-slate-900' : 'opacity-70'}`}>
               الدردشة العامة
             </button>
@@ -1226,11 +1239,11 @@ export default function RoomPage() {
               </div>
             )}
             <form onSubmit={sendMessage} dir="ltr" className="flex min-w-0 items-center gap-1.5">
-              <button type="button" onClick={() => void toggleTalk()} disabled={myRestrictions.has('MIC')} aria-label={micEnabled ? 'إيقاف المايك' : 'فتح المايك'} aria-pressed={micEnabled} className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition ${micEnabled ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'} disabled:opacity-40`}>
+              <button type="button" onClick={() => void toggleTalk()} disabled={myRestrictions.has('MIC')} aria-label={micEnabled ? 'إيقاف المايك' : 'فتح المايك'} aria-pressed={micEnabled} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md border transition ${micEnabled ? 'border-emerald-700 bg-emerald-600 text-white' : 'border-slate-500 bg-[#b7d984] text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'} disabled:opacity-40`}>
                 <Mic className="h-5 w-5" />
               </button>
               <div className="relative shrink-0">
-                <button type="button" onClick={() => setShowComposerTools((value) => !value)} aria-label="أدوات الرسائل" aria-expanded={showComposerTools} className={`flex h-9 w-9 items-center justify-center rounded-full ${showComposerTools ? 'bg-slate-200 dark:bg-slate-700' : 'hover:bg-black/10'}`}>
+                <button type="button" onClick={() => setShowComposerTools((value) => !value)} aria-label="أدوات الرسائل" aria-expanded={showComposerTools} className={`flex h-8 w-8 items-center justify-center rounded-full bg-[#73cbd2] text-slate-900 ${showComposerTools ? 'ring-2 ring-white' : ''}`}>
                   <MoreHorizontal className="h-5 w-5" />
                 </button>
                 {showComposerTools && (
@@ -1252,10 +1265,10 @@ export default function RoomPage() {
                 placeholder={activeTab === 'public' ? 'اكتب رسالتك هنا...' : 'اكتب رسالة خاصة...'}
                 disabled={myRestrictions.has('CHAT')}
                 dir="auto"
-                className="h-10 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm text-black shadow-inner outline-none focus:border-[#2596be] focus:ring-2 focus:ring-[#2596be]/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm text-black shadow-inner outline-none focus:border-[#2596be] focus:ring-2 focus:ring-[#2596be]/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
               {room?.smileysEnabled !== false && <button type="button" onClick={() => setShowSmileys((value) => !value)} aria-label="الوجوه التعبيرية" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-amber-500 hover:bg-amber-500/10"><Smile className="h-5 w-5" /></button>}
-              <button type="submit" disabled={myRestrictions.has('CHAT')} aria-label="إرسال الرسالة" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#2596be] text-white shadow-sm hover:bg-sky-700 disabled:opacity-40">
+              <button type="submit" disabled={myRestrictions.has('CHAT')} aria-label="إرسال الرسالة" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-slate-900 hover:bg-white/20 disabled:opacity-40">
                 <img src="/assets/send-ktZL6SW6.png" alt="" className="h-5 w-5" />
               </button>
             </form>

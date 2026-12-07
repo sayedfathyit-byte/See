@@ -93,9 +93,9 @@
 }
 
 .lg-msgbar {
-  border-top: 1px solid #5454a9;
-  background: linear-gradient(#fefefe, #cccce6);
-  color: #000;
+  border-top: 1px solid #626262;
+  background: #8b8b8b;
+  color: #111;
 }
 .dark .lg-msgbar {
   border-top: 1px solid #334155;

@@ -111,13 +111,13 @@ export function UserSettingsModal({
   );
 
   return (
-    <div className="fixed inset-0 z-[75] bg-black/70 flex items-center justify-center p-3" onClick={closeWithoutSaving}>
+    <div className="dark fixed inset-0 z-[75] bg-black/70 flex items-center justify-center p-3" onClick={closeWithoutSaving}>
       <div
         dir="rtl"
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md max-h-[92dvh] flex flex-col bg-white text-slate-900 dark:bg-[#111315] dark:text-slate-100 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden"
       >
-        <div className="min-h-14 bg-[#2596be] px-4 py-2 flex items-center justify-between shrink-0 text-white">
+        <div className="min-h-14 bg-[#1e334b] px-4 py-2 flex items-center justify-between shrink-0 text-white">
           <button type="button" onClick={closeWithoutSaving} aria-label="إغلاق الإعدادات" className="p-2 rounded-lg hover:bg-white/15">
             <ArrowRight className="w-5 h-5" />
           </button>
@@ -199,7 +199,7 @@ export function UserSettingsModal({
           </div>
         </div>
 
-        <div className="bg-slate-50 dark:bg-[#1c324e] border-t border-slate-200 dark:border-transparent px-4 py-2.5 flex items-center justify-end gap-2 shrink-0">
+        <div className="bg-slate-50 dark:bg-[#1e334b] border-t border-slate-200 dark:border-transparent px-4 py-2.5 flex items-center justify-end gap-2 shrink-0">
           <button type="button" onClick={closeWithoutSaving} className="px-6 py-2 rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-[#314e73] text-slate-700 dark:text-slate-200 text-xs font-bold">
             إلغاء
           </button>
