@@ -14,6 +14,7 @@ import { renderAvatar } from '../AvatarPickerModal';
 import { getFlagUrl } from '../../data/flags';
 import { RANK_INFO, resolveMediaUrl } from './roomConstants';
 import { RoomMicControls } from './RoomMicControls';
+import { MicCountdown } from './MicCountdown';
 
 interface RoomParticipantsSidebarProps {
   room: any;
@@ -36,7 +37,6 @@ interface RoomParticipantsSidebarProps {
   micQueue: Array<{ position: number; userId: string; displayName: string }>;
   micRestricted: boolean;
   activeSpeakerIds: Set<string>;
-  nowTick: number;
   pendingReportsCount: number;
   hasPerm: (perm: string) => boolean;
   onSelectUser: (userId: string) => void;
@@ -76,7 +76,6 @@ export function RoomParticipantsSidebar(props: RoomParticipantsSidebarProps) {
     micQueue,
     micRestricted,
     activeSpeakerIds,
-    nowTick,
     pendingReportsCount,
     hasPerm,
   } = props;
@@ -219,12 +218,7 @@ export function RoomParticipantsSidebar(props: RoomParticipantsSidebarProps) {
                 {p.hasMic && (
                   <span className={`inline-flex items-center gap-0.5 px-1 rounded ${activeSpeakerIds.has(p.userId) ? 'ring-2 ring-emerald-400 bg-emerald-500/20 animate-pulse' : ''}`}>
                     <img src="/assets/mic-h9fuygs0.png" alt="Mic" className="w-3.5 h-3.5" />
-                    {p.micExpiresAt && (() => {
-                      const rem = Math.max(0, Math.floor((new Date(p.micExpiresAt).getTime() - nowTick) / 1000));
-                      const mm = String(Math.floor(rem / 60)).padStart(2, '0');
-                      const ss = String(rem % 60).padStart(2, '0');
-                      return <span className={`text-[9px] font-mono font-bold ${rem <= 15 ? 'text-rose-600' : 'text-emerald-700 dark:text-emerald-300'}`}>{mm}:{ss}</span>;
-                    })()}
+                    {p.micExpiresAt && <MicCountdown expiresAt={p.micExpiresAt} padded className="text-[9px] font-mono font-bold text-emerald-700 dark:text-emerald-300" warningBelowSeconds={15} />}
                   </span>
                 )}
               </div>
@@ -244,7 +238,6 @@ export function RoomParticipantsSidebar(props: RoomParticipantsSidebarProps) {
         speakerMuted={speakerMuted}
         micSpeakers={micSpeakers}
         micQueue={micQueue}
-        nowTick={nowTick}
         micRestricted={micRestricted}
         hasMicControl={hasPerm('MIC_CONTROL')}
         onToggleTalk={props.onToggleTalk}

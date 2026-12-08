@@ -52,7 +52,7 @@ interface PendingRoomDisconnect extends RoomDisconnectContext {
 })
 export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
-  server: Server;
+  server!: Server;
 
   private static instance: ChatGateway | null = null;
   private clients = new Map<string, ConnectedClient>();
@@ -416,8 +416,10 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
 
     const msg = {
       id: `pm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      roomId: data.roomId,
       senderId: info.userId,
       senderName: info.username,
+      sender: { id: info.userId, username: info.username, displayName: info.displayName },
       receiverId: data.receiverId,
       text: (data.text || '').trim(),
       style: this.sanitizeStyle(data.style),
@@ -426,9 +428,16 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     };
     const targetSockets = this.userSockets.get(data.receiverId);
     if (targetSockets) {
-      for (const sid of targetSockets) this.server.to(sid).emit('PrivateMessage', msg);
+      for (const sid of targetSockets) {
+        if (this.clients.get(sid)?.roomId === data.roomId) this.server.to(sid).emit('PrivateMessage', msg);
+      }
     }
-    client.emit('PrivateMessage', msg);
+    const senderSockets = this.userSockets.get(info.userId);
+    if (senderSockets) {
+      for (const sid of senderSockets) {
+        if (this.clients.get(sid)?.roomId === data.roomId) this.server.to(sid).emit('PrivateMessage', msg);
+      }
+    }
   }
 
   @SubscribeMessage('SetTyping')

@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { Hand, Volume2, VolumeX } from 'lucide-react';
+import { MicCountdown } from './MicCountdown';
 
 interface RoomMicControlsProps {
   room: any;
@@ -11,7 +12,6 @@ interface RoomMicControlsProps {
   speakerMuted: boolean;
   micSpeakers: Array<{ userId: string; displayName: string; micExpiresAt: string | null }>;
   micQueue: Array<{ position: number; userId: string; displayName: string }>;
-  nowTick: number;
   hasMicControl: boolean;
   micRestricted: boolean;
   onToggleTalk: () => void;
@@ -34,7 +34,6 @@ export function RoomMicControls(props: RoomMicControlsProps) {
     speakerMuted,
     micSpeakers,
     micQueue,
-    nowTick,
     hasMicControl,
     micRestricted,
   } = props;
@@ -93,11 +92,10 @@ export function RoomMicControls(props: RoomMicControlsProps) {
       {(micSpeakers.length > 0 || micQueue.length > 0) && (
         <div className="text-[10px] space-y-1 pt-1 border-t border-slate-300 dark:border-slate-700">
           {micSpeakers.map((sp) => {
-            const rem = sp.micExpiresAt ? Math.max(0, Math.floor((new Date(sp.micExpiresAt).getTime() - nowTick) / 1000)) : null;
             return (
               <div key={sp.userId} className="flex items-center justify-between gap-1 bg-emerald-500/10 px-1.5 py-0.5 rounded">
                 <span className="truncate font-bold text-emerald-700 dark:text-emerald-300">
-                  🎙️ {sp.displayName} {rem !== null ? `(${Math.floor(rem / 60)}:${String(rem % 60).padStart(2, '0')})` : '(مفتوح)'}
+                  🎙️ {sp.displayName} {sp.micExpiresAt ? <> (<MicCountdown expiresAt={sp.micExpiresAt} />)</> : '(مفتوح)'}
                 </span>
                 {hasMicControl && (
                   <div className="flex items-center gap-1 shrink-0">

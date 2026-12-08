@@ -421,6 +421,14 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  async expireMicGrant(roomId: string, targetUserId: string, now = new Date()) {
+    if (typeof targetUserId !== 'string' || !targetUserId) return { count: 0 };
+    return this.prisma.roomParticipant.updateMany({
+      where: { roomId, userId: targetUserId, hasMic: true, micExpiresAt: { not: null, lte: now } },
+      data: { hasMic: false, micGrantedAt: null, micExpiresAt: null },
+    });
+  }
+
   async extendMicExpiry(roomId: string, targetUserId: string, newExpiresAt: Date | null) {
     if (typeof targetUserId !== 'string' || !targetUserId) return { count: 0 };
     return this.prisma.roomParticipant.updateMany({

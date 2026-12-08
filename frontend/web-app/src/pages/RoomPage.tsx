@@ -99,7 +99,6 @@ export default function RoomPage() {
   const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(() => new Set());
   const [pttMode, setPttMode] = useState(false);
   const [pttHolding, setPttHolding] = useState(false);
-  const [nowTick, setNowTick] = useState(Date.now());
   const [ambientMuted, setAmbientMuted] = useState(false);
   const [ambientVolume, setAmbientVolume] = useState(() => {
     const v = Number(localStorage.getItem('seechat:ambientVol'));
@@ -240,11 +239,6 @@ export default function RoomPage() {
   useEffect(() => {
     voiceConnectedRef.current = voiceConnected;
   }, [voiceConnected]);
-
-  useEffect(() => {
-    const iv = setInterval(() => setNowTick(Date.now()), 1000);
-    return () => clearInterval(iv);
-  }, []);
 
   useEffect(() => {
     const el = ambientAudioRef.current;
@@ -1190,7 +1184,6 @@ export default function RoomPage() {
           micSpeakers={micSpeakers}
           micQueue={micQueue}
           activeSpeakerIds={activeSpeakerIds}
-          nowTick={nowTick}
           micRestricted={myRestrictions.has('MIC')}
           pendingReportsCount={pendingReportsCount}
           hasPerm={hasPerm}

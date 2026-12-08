@@ -36,21 +36,36 @@ export class MicQueueService implements OnModuleInit, OnModuleDestroy {
     this.clearMicTimer(roomId, targetUserId);
     const delayMs = Math.max(1000, expiresAt.getTime() - Date.now());
     const timer = setTimeout(async () => {
-      this.micTimers.delete(`${roomId}:${targetUserId}`);
-      await this.chatService.setMic(roomId, targetUserId, false, null);
-      await this.voiceService.setCanPublish(roomId, targetUserId, false);
-      server.to(roomId).emit('MicRevoked', { userId: targetUserId, byName: 'المؤقت التلقائي' });
-      const cfg = await this.chatService.getRoomMicConfig(roomId);
-      if (cfg?.micQueueAutoAdvance) {
-        const nextUser = await this.chatService.popNextHandRaised(roomId);
-        if (nextUser) {
-          await this.grantMic(server, roomId, nextUser.userId, 'طابور المايك', false);
-          return;
-        }
-      }
-      await this.broadcastQueue(server, roomId);
+      const key = `${roomId}:${targetUserId}`;
+      if (this.micTimers.get(key) !== timer) return;
+      this.micTimers.delete(key);
+      void this.expireMic(server, roomId, targetUserId).catch((error) => {
+        console.error('[MicQueue] Failed to expire a mic grant; retrying shortly', roomId, targetUserId, error);
+        if (!this.micTimers.has(key)) this.scheduleTimer(server, roomId, targetUserId, new Date(Date.now() + 15_000));
+      });
     }, delayMs);
     this.micTimers.set(`${roomId}:${targetUserId}`, timer);
+  }
+
+  private async expireMic(server: Server, roomId: string, targetUserId: string) {
+    const expired = await this.chatService.expireMicGrant(roomId, targetUserId);
+    if (expired.count !== 1) {
+      const current = await this.chatService.getMicParticipant(roomId, targetUserId);
+      if (current?.hasMic && current.micExpiresAt) this.scheduleTimer(server, roomId, targetUserId, current.micExpiresAt);
+      await this.broadcastQueue(server, roomId);
+      return;
+    }
+    await this.voiceService.setCanPublish(roomId, targetUserId, false);
+    server.to(roomId).emit('MicRevoked', { userId: targetUserId, byName: 'المؤقت التلقائي' });
+    const cfg = await this.chatService.getRoomMicConfig(roomId);
+    if (cfg?.micQueueAutoAdvance) {
+      const nextUser = await this.chatService.popNextHandRaised(roomId);
+      if (nextUser) {
+        await this.grantMic(server, roomId, nextUser.userId, 'طابور المايك', false);
+        return;
+      }
+    }
+    await this.broadcastQueue(server, roomId);
   }
 
   async grantMic(server: Server, roomId: string, targetUserId: string, byName: string, forceUnlimited = false) {
